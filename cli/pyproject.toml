@@ -40,10 +40,12 @@ dev = [
   "types-PyYAML>=6.0",
 ]
 # Optional local semantic retrieval backend (ONNX, no torch). See the
-# retrieval-quality design spec §4.1 / §8. Floor >= 0.4 for TextCrossEncoder
-# (cross-encoder reranking) + bge-m3 support.
+# retrieval-quality design spec §4.1 / §8. Floor >= 0.8: the semantic
+# benchmark floor was measured under fastembed 0.8 pooling behavior
+# (0.6 switched e5-family models from CLS to mean pooling) — an older
+# fastembed would embed differently than the committed numbers.
 ml = [
-  "fastembed>=0.4",
+  "fastembed>=0.8",
 ]
 
 [project.scripts]

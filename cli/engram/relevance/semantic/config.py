@@ -16,8 +16,13 @@ VALID_BACKENDS = ("none", "local", "remote")
 @dataclass(frozen=True)
 class SemanticConfig:
     backend: str = "none"
-    embed_model: str = "BAAI/bge-m3"
-    rerank_model: str = "BAAI/bge-reranker-v2-m3"
+    # Defaults selected by measured CI runs (2026-07-04, benchmarks/HISTORY.md):
+    # jina-v2-base-zh won the three-candidate fly-off (relevance recall@10 1.00,
+    # nDCG 0.833) and is fastembed-native, Apache-2.0, zh+en, 8192-token context.
+    # bge-reranker-base is the only fastembed-native commercially-licensed
+    # reranker (measured in step 4). Any fastembed-supported id is configurable.
+    embed_model: str = "jinaai/jina-embeddings-v2-base-zh"
+    rerank_model: str = "BAAI/bge-reranker-base"
     # Reserved: the local fastembed backend pins via its own version (pyproject)
     # + the model name, so this is not plumbed to it. Kept for the remote
     # backend / future use.
@@ -54,8 +59,10 @@ def parse_semantic_config(raw: dict[str, Any] | None) -> SemanticConfig:
 
     return SemanticConfig(
         backend=backend,
-        embed_model=str(raw.get("embed_model", "BAAI/bge-m3")),
-        rerank_model=str(raw.get("rerank_model", "BAAI/bge-reranker-v2-m3")),
+        embed_model=str(
+            raw.get("embed_model", "jinaai/jina-embeddings-v2-base-zh")
+        ),
+        rerank_model=str(raw.get("rerank_model", "BAAI/bge-reranker-base")),
         model_revision=_opt_str(raw, "model_revision"),
         rerank_top_k=top_k,
         embed_endpoint=_opt_str(raw, "embed_endpoint"),

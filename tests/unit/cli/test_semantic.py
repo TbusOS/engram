@@ -87,3 +87,19 @@ def test_api_keys_never_in_repr() -> None:
     rendered = repr(cfg)
     assert "SECRET-EMBED" not in rendered
     assert "SECRET-RERANK" not in rendered
+
+
+def test_default_models_are_the_measured_selection() -> None:
+    """Freeze the 2026-07-04 model selection (benchmarks/HISTORY.md).
+
+    jina-v2-base-zh won the three-candidate CI fly-off (relevance
+    recall@10 1.00, nDCG 0.833) and is fastembed-native + Apache-2.0;
+    bge-reranker-base is the only fastembed-native commercially-licensed
+    reranker. Changing a default means re-running the benchmark workflow
+    per candidate and recording the numbers — not an edit in passing.
+    """
+    cfg = SemanticConfig()
+    assert cfg.embed_model == "jinaai/jina-embeddings-v2-base-zh"
+    assert cfg.rerank_model == "BAAI/bge-reranker-base"
+    assert parse_semantic_config({}).embed_model == cfg.embed_model
+    assert parse_semantic_config({}).rerank_model == cfg.rerank_model

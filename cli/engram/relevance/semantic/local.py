@@ -26,7 +26,7 @@ def _missing_extra(exc: ImportError) -> bool:
 
 
 class LocalEmbedder:
-    """Dense embeddings via fastembed ``TextEmbedding`` (default ``bge-m3``)."""
+    """Dense embeddings via fastembed ``TextEmbedding`` (default ``jina-v2-base-zh``)."""
 
     def __init__(self, model: str) -> None:
         try:
@@ -42,7 +42,7 @@ class LocalEmbedder:
 
 
 class LocalReranker:
-    """Cross-encoder reranking via fastembed ``TextCrossEncoder`` (``bge-reranker-v2-m3``)."""
+    """Cross-encoder reranking via fastembed ``TextCrossEncoder`` (``bge-reranker-base``)."""
 
     def __init__(self, model: str) -> None:
         try:

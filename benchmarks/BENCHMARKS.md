@@ -31,6 +31,12 @@ Two gold-sets over one 18-doc store:
 
 | Date | Gold-set | Backend | recall@5 | recall@10 | MRR@10 | nDCG@10 | n |
 |------|----------|---------|----------|-----------|--------|---------|---|
+| 2026-07-04 | relevance | **local (jina-v2-base-zh, CI — selected)** | 0.900 | 1.000 | 0.781 | 0.833 | 10 |
+| 2026-07-04 | calibration | **local (jina-v2-base-zh, CI — selected)** | 0.600 | 0.600 | 0.600 | 0.600 | 5 |
+| 2026-07-04 | relevance | local (e5-large, CI) | 0.900 | 1.000 | 0.746 | 0.808 | 10 |
+| 2026-07-04 | relevance | local (bge-small-en, CI) | 0.900 | 0.900 | 0.750 | 0.789 | 10 |
+| 2026-07-04 | calibration | local (e5-large, CI) | 0.600 | 0.600 | 0.600 | 0.600 | 5 |
+| 2026-07-04 | calibration | local (bge-small-en, CI) | 0.600 | 0.600 | 0.600 | 0.600 | 5 |
 | 2026-06-29 | relevance | none (BM25) | 0.800 | 0.800 | 0.670 | 0.702 | 10 |
 | 2026-06-29 | relevance | local (proxy) | 0.900 | 0.900 | 0.750 | 0.789 | 10 |
 | 2026-06-29 | calibration | none (BM25) | 0.600 | 0.600 | 0.500 | 0.526 | 5 |
@@ -38,10 +44,21 @@ Two gold-sets over one 18-doc store:
 | 2026-06-27 | relevance | none (BM25, 12-doc) | 0.800 | 0.800 | 0.675 | 0.706 | 10 |
 
 Backend: `none` = lexical BM25 only (zero-dependency default; the ratchet floor).
-`local (proxy)` = a preview measured with the cached `bge-small-en-v1.5`
-(English, dev only) to size the lift — **not** the production model and **not**
-the official semantic floor; the CI model-available job sets that (spec §5). The
-2026-06-27 row is the pre-expansion 12-doc baseline, kept for history.
+The three 2026-07-04 `local` rows are the model-selection fly-off, all measured
+on GitHub Actions with fastembed 0.8 (runs 28693853722 / 28694107407 /
+28694108566; the fastembed version matters — 0.6 changed e5-family pooling from
+CLS to mean, hence the `fastembed>=0.8` floor in the `ml` extra).
+
+**Selection (2026-07-04): `jinaai/jina-embeddings-v2-base-zh`** — best MRR@10
+(0.781) and nDCG@10 (0.833) with perfect recall@10, and it dominates on every
+tie-breaker from the design spec §12: Apache-2.0 (vs MIT is fine too, but jina
+also wins the metrics), zh+en bilingual (engram's audience), 8192-token context
+(vs e5's 512 — long memory bodies embed whole), ~320 MB (a third of e5-large),
+fastembed-native (works out of the box, no custom ONNX export). The official
+semantic floors are committed in `floor_semantic.json`; the benchmark workflow
+gates on them whenever it runs the selected model. `local (proxy)` = the
+earlier dev preview with cached `bge-small-en-v1.5`. The 2026-06-27 row is the
+pre-expansion 12-doc baseline, kept for history.
 
 ## Reading the baselines
 
