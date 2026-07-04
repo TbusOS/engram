@@ -9,6 +9,7 @@ request input into a filesystem path).
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -17,6 +18,8 @@ from pathlib import Path
 from typing import Any
 
 from engram.web.render import card, esc, table
+
+_LOG = logging.getLogger("engram.web")
 
 
 @contextmanager
@@ -344,6 +347,34 @@ def render_context(root: Path, *, task: str = "", budget: int = 4000) -> str:
     )
 
 
+# One-shot degradation for the read-only preview: the only exceptions that
+# escape the scorer are permanent-until-restart problems (missing engram[ml]
+# extra, invalid config), so after the first failure the preview stops
+# consulting the semantic channel — no per-request retry, no log flood.
+_semantic_degraded = False
+
+
+def _preview_vector_scores(task: str, assets: list[Any]) -> dict[str, float]:
+    """Stage-3 vector channel for the preview; degrades to BM25, never raises."""
+    global _semantic_degraded
+    if _semantic_degraded:
+        return {}
+    from engram.relevance.semantic import scoring as semantic_scoring
+
+    try:
+        return dict(
+            semantic_scoring.get_process_scorer().vector_scores(task, assets)
+        )
+    except Exception:
+        _semantic_degraded = True
+        _LOG.warning(
+            "semantic backend unavailable; context preview falls back to BM25 "
+            "(restart the web server after fixing the config)",
+            exc_info=True,
+        )
+        return {}
+
+
 def _run_gate(root: Path, task: str, budget: int) -> dict[str, Any]:
     from engram.commands.memory import graph_db_path
     from engram.core.frontmatter import FrontmatterError, parse_file
@@ -377,8 +408,15 @@ def _run_gate(root: Path, task: str, budget: int) -> dict[str, Any]:
                     size_bytes=p.stat().st_size,
                 )
             )
+    vector_scores = _preview_vector_scores(task, assets)
     res = run_relevance_gate(
-        RelevanceRequest(query=task, assets=tuple(assets), budget_tokens=budget, now=date.today())
+        RelevanceRequest(
+            query=task,
+            assets=tuple(assets),
+            budget_tokens=budget,
+            now=date.today(),
+            vector_scores=vector_scores,
+        )
     )
     return {
         "mandatory": [(a.id, a.scope) for a in res.mandatory],

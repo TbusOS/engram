@@ -407,3 +407,82 @@ def test_memory_add_oversized_body_is_iserror(ctx: ServerContext) -> None:
         {"type": "project", "name": "big", "description": "d", "body": huge},
     )
     assert resp["result"]["isError"] is True
+
+
+# ------------------------------------------------------------------
+# tools/call — engram_context_pack semantic channel
+# ------------------------------------------------------------------
+
+
+def test_tools_call_context_pack_vector_rescues_zero_bm25_doc(
+    ctx: ServerContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class StubScorer:
+        def vector_scores(self, query: str, assets: object) -> dict[str, float]:
+            return {a.id: (1.0 if "kernel" in a.id else 0.0) for a in assets}  # type: ignore[attr-defined]
+
+    monkeypatch.setattr(
+        "engram.relevance.semantic.scoring.get_process_scorer",
+        lambda: StubScorer(),
+    )
+    resp = dispatch(
+        _rpc(
+            "tools/call",
+            {"name": "engram_context_pack", "arguments": {"task": "zzz qqq xxx"}},
+        ),
+        ctx,
+    )
+    payload = json.loads(resp["result"]["content"][0]["text"])
+    included = [c["id"] for c in payload["included"]]
+    assert any("kernel" in id_ for id_ in included)
+
+
+def test_tools_call_context_pack_semantic_import_error_is_tool_error(
+    ctx: ServerContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class BrokenScorer:
+        def vector_scores(self, query: str, assets: object) -> dict[str, float]:
+            raise ImportError(
+                "local semantic backend needs fastembed — `pip install engram[ml]`"
+            )
+
+    monkeypatch.setattr(
+        "engram.relevance.semantic.scoring.get_process_scorer",
+        lambda: BrokenScorer(),
+    )
+    resp = dispatch(
+        _rpc(
+            "tools/call",
+            {"name": "engram_context_pack", "arguments": {"task": "anything"}},
+        ),
+        ctx,
+    )
+    result = resp["result"]
+    assert result.get("isError") is True
+    assert "engram[ml]" in result["content"][0]["text"]
+    # The server survives a misconfigured semantic backend.
+    follow_up = dispatch(_rpc("tools/list"), ctx)
+    assert "result" in follow_up
+
+
+def test_tools_call_context_pack_semantic_config_error_is_tool_error(
+    ctx: ServerContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def bad_config() -> object:
+        raise ValueError(
+            "[relevance.semantic] backend must be one of ('none', 'local', 'remote')"
+        )
+
+    monkeypatch.setattr(
+        "engram.relevance.semantic.scoring.get_process_scorer", bad_config
+    )
+    resp = dispatch(
+        _rpc(
+            "tools/call",
+            {"name": "engram_context_pack", "arguments": {"task": "anything"}},
+        ),
+        ctx,
+    )
+    result = resp["result"]
+    assert result.get("isError") is True
+    assert "backend must be one of" in result["content"][0]["text"]

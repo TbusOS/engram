@@ -325,3 +325,75 @@ def test_context_pack_json_includes_sessions(populated_project: Path) -> None:
     assert "sessions" in payload
     assert any(s["session_id"] == "abc" for s in payload["sessions"])
     assert payload["sessions_tokens"] > 0
+
+
+# ------------------------------------------------------------------
+# Semantic channel (retrieval-quality design — caller wiring)
+# ------------------------------------------------------------------
+
+
+def _write_semantic_config(home: Path, backend: str) -> None:
+    engram_dir = home / ".engram"
+    engram_dir.mkdir(parents=True, exist_ok=True)
+    (engram_dir / "config.toml").write_text(
+        f'[relevance.semantic]\nbackend = "{backend}"\n', encoding="utf-8"
+    )
+
+
+def test_context_pack_semantic_missing_extra_is_actionable(
+    populated_project: Path, tmp_path: Path
+) -> None:
+    import importlib.util
+
+    if importlib.util.find_spec("fastembed") is not None:
+        pytest.skip("fastembed installed; this asserts the missing-extra path")
+    _write_semantic_config(tmp_path / "home", "local")
+    runner = CliRunner()
+    result = runner.invoke(
+        cli,
+        ["--dir", str(populated_project), "context", "pack", "--task", "anything"],
+    )
+    assert result.exit_code != 0
+    assert "engram[ml]" in result.output
+
+
+def test_context_pack_semantic_config_error_is_actionable(
+    populated_project: Path, tmp_path: Path
+) -> None:
+    _write_semantic_config(tmp_path / "home", "bogus")
+    runner = CliRunner()
+    result = runner.invoke(
+        cli,
+        ["--dir", str(populated_project), "context", "pack", "--task", "anything"],
+    )
+    assert result.exit_code != 0
+    assert "backend must be one of" in result.output
+
+
+def test_context_pack_vector_scores_reach_the_gate(
+    populated_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Nonsense query: BM25 recalls nothing, so only the stubbed vector
+    # channel can pull the k8s memory into the ranked pack.
+    def fake_scores(task: str, assets: object) -> dict[str, float]:
+        return {a.id: (1.0 if "k8s" in a.id else 0.0) for a in assets}  # type: ignore[attr-defined]
+
+    monkeypatch.setattr("engram.commands.context._semantic_scores", fake_scores)
+    runner = CliRunner()
+    out = _invoke(
+        runner,
+        "--dir",
+        str(populated_project),
+        "context",
+        "pack",
+        "--task",
+        "zzz qqq xxx",
+        "--format",
+        "json",
+        "--no-continuation",
+    )
+    payload = json.loads(out)
+    included_ids = [c["id"] for c in payload["included"]]
+    assert any("k8s" in id_ for id_ in included_ids)
+    # BM25 recalled nothing, so nothing else ranked.
+    assert all("k8s" in id_ for id_ in included_ids)

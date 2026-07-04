@@ -160,18 +160,35 @@ def _handle_context_pack(
                 id=r["id"],
                 scope=fm.scope.value,
                 enforcement=fm.enforcement.value,
-                subscribed_at=fm.subscribed_at,
+                # Asset.subscribed_at is a str key into SCOPE_WEIGHTS; pass
+                # the enum value for type consistency with the other callers.
+                subscribed_at=fm.subscribed_at.value if fm.subscribed_at else None,
                 body=body,
                 updated=fm.updated or date.today(),
                 size_bytes=path.stat().st_size,
             )
         )
+
+    # Stage 3 vector channel. The MCP server is long-running, so the process
+    # scorer gives build-once model reuse across tool calls. A misconfigured
+    # backend surfaces as a tool error (ValueError) — the server stays up.
+    # Local import: the default BM25 path must not pay semantic imports.
+    from engram.relevance.semantic import scoring as semantic_scoring
+
+    try:
+        vector_scores = semantic_scoring.get_process_scorer().vector_scores(
+            task, assets
+        )
+    except ImportError as exc:
+        raise ValueError(str(exc)) from exc
+
     result = run_relevance_gate(
         RelevanceRequest(
             query=task,
             assets=tuple(assets),
             budget_tokens=budget,
             now=date.today(),
+            vector_scores=vector_scores,
         )
     )
     return {

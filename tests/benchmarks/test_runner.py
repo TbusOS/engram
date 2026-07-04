@@ -1,0 +1,40 @@
+"""Runner plumbing: the optional vector channel reaches the gate.
+
+The ratchet (test_ratchet.py) freezes the deterministic BM25 floor; this
+file only proves the runner can carry a semantic scoring function so the
+benchmark job measures ``backend = local`` with the exact same code path.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+from engram.benchmark.runner import load_assets, ranked_ids
+from engram.relevance.gate import Asset
+
+_STORE = Path(__file__).resolve().parents[2] / "benchmarks" / "retrieval" / "store"
+
+
+def test_vector_scores_fn_rescues_zero_bm25_doc() -> None:
+    assets = load_assets(_STORE)
+    non_mandatory = [a for a in assets if a.enforcement != "mandatory"]
+    assert non_mandatory, "fixture store must contain rankable assets"
+    target = non_mandatory[0].id
+
+    def fn(query: str, corpus: Sequence[Asset]) -> Mapping[str, float]:
+        return {target: 1.0}
+
+    # Nonsense query: BM25 recalls nothing, so the ranked tail is exactly
+    # the vector-rescued doc (mandatory assets still lead the list).
+    ranked = ranked_ids(assets, "zzz qqq xxx", vector_scores_fn=fn)
+    mandatory_ids = {a.id for a in assets if a.enforcement == "mandatory"}
+    tail = [i for i in ranked if i not in mandatory_ids]
+    assert tail == [target]
+
+
+def test_default_path_is_unchanged_without_fn() -> None:
+    assets = load_assets(_STORE)
+    assert ranked_ids(assets, "zzz qqq xxx") == ranked_ids(
+        assets, "zzz qqq xxx", vector_scores_fn=None
+    )

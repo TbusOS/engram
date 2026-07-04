@@ -174,3 +174,46 @@ def test_cli_web_serve_bad_auth(project: Path) -> None:
     res = CliRunner().invoke(cli, ["--dir", str(project), "web", "serve", "--auth", "noColon"])
     assert res.exit_code != 0
     assert "USER:PASS" in res.output
+
+
+def test_context_preview_consults_semantic_channel(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    class StubScorer:
+        def vector_scores(self, query: str, assets: object) -> dict[str, float]:
+            calls.append(query)
+            return {}
+
+    monkeypatch.setattr("engram.web.pages._semantic_degraded", False)
+    monkeypatch.setattr(
+        "engram.relevance.semantic.scoring.get_process_scorer",
+        lambda: StubScorer(),
+    )
+    resp = route("/context", {"task": "confirm before pushing", "budget": "4000"}, project)
+    assert resp.status == 200
+    assert calls == ["confirm before pushing"]
+
+
+def test_context_preview_survives_semantic_failure_and_degrades_once(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    attempts: list[int] = []
+
+    def boom() -> object:
+        attempts.append(1)
+        raise ImportError("local semantic backend needs fastembed")
+
+    monkeypatch.setattr("engram.web.pages._semantic_degraded", False)
+    monkeypatch.setattr(
+        "engram.relevance.semantic.scoring.get_process_scorer", boom
+    )
+    # The read-only preview degrades to BM25 — never a 500.
+    first = route("/context", {"task": "confirm before pushing", "budget": "4000"}, project)
+    assert first.status == 200
+    # After the first failure the preview stops consulting the semantic
+    # channel entirely (no per-request retry, no log flood).
+    second = route("/context", {"task": "confirm before pushing", "budget": "4000"}, project)
+    assert second.status == 200
+    assert attempts == [1]

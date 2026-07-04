@@ -20,6 +20,7 @@ ollama run ...`` on day one.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Sequence
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -76,6 +77,20 @@ def _load_assets(project_root: Path) -> list[Asset]:
             )
         )
     return assets
+
+
+def _semantic_scores(task: str, assets: Sequence[Asset]) -> Mapping[str, float]:
+    """Stage-3 vector channel: per-asset cosine similarities, or ``{}``.
+
+    The CLI is one-shot, so a fresh scorer per invocation IS build-once;
+    long-running callers (MCP / web) hold the process scorer instead.
+    ``backend = none`` (the default) returns ``{}`` without touching any
+    ML dependency.
+    """
+    # Local import — the default BM25 path must not pay semantic imports.
+    from engram.relevance.semantic.scoring import SemanticScorer, load_semantic_config
+
+    return SemanticScorer(load_semantic_config()).vector_scores(task, assets)
 
 
 def _render_prompt(result: RelevanceResult, task: str) -> str:
@@ -265,6 +280,14 @@ def pack_cmd(
 
             sessions = tuple(load_session_continuations(project_root=root))
 
+    # Stage 3 vector channel. A misconfigured backend (missing engram[ml]
+    # extra, bad config value) is the user's to fix — surface it as a clean
+    # CLI error instead of silently running lexical-only.
+    try:
+        vector_scores = _semantic_scores(task, assets)
+    except (ImportError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
     req = RelevanceRequest(
         query=task,
         assets=tuple(assets),
@@ -272,6 +295,7 @@ def pack_cmd(
         now=date.today(),
         task_hash=effective_task_hash,
         sessions=sessions,
+        vector_scores=vector_scores,
     )
     result = run_relevance_gate(req)
 

@@ -12,7 +12,7 @@ only difference is the gate's configured backend.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -27,6 +27,13 @@ from engram.relevance.gate import Asset, RelevanceRequest, run_relevance_gate
 # exercised reproducibly rather than against a moving wall clock.
 _FIXED_DATE = date(2026, 1, 1)
 _UNBOUNDED_BUDGET = 10_000_000
+
+# Optional Stage-3 vector channel: (query, assets) -> per-asset cosine
+# similarities. ``SemanticScorer.vector_scores`` (bound method) satisfies
+# this directly, so the benchmark job measures ``backend = local`` through
+# the exact code path production callers use. ``None`` keeps the
+# deterministic BM25 path the ratchet freezes.
+VectorScoresFn = Callable[[str, Sequence[Asset]], Mapping[str, float]]
 
 
 @dataclass(frozen=True)
@@ -89,10 +96,21 @@ def load_goldset(goldset_path: Path) -> list[GoldQuery]:
     return queries
 
 
-def ranked_ids(assets: Sequence[Asset], query: str) -> list[str]:
+def ranked_ids(
+    assets: Sequence[Asset],
+    query: str,
+    vector_scores_fn: VectorScoresFn | None = None,
+) -> list[str]:
     """Run the gate and return ranked asset ids: mandatory first, then by score."""
+    vector_scores: Mapping[str, float] = (
+        vector_scores_fn(query, assets) if vector_scores_fn is not None else {}
+    )
     req = RelevanceRequest(
-        query=query, assets=assets, budget_tokens=_UNBOUNDED_BUDGET, now=_FIXED_DATE
+        query=query,
+        assets=assets,
+        budget_tokens=_UNBOUNDED_BUDGET,
+        now=_FIXED_DATE,
+        vector_scores=vector_scores,
     )
     result = run_relevance_gate(req)
     ids = [a.id for a in result.mandatory]
@@ -100,7 +118,11 @@ def ranked_ids(assets: Sequence[Asset], query: str) -> list[str]:
     return ids
 
 
-def run_retrieval_benchmark(store_dir: Path, goldset_path: Path) -> BenchmarkReport:
+def run_retrieval_benchmark(
+    store_dir: Path,
+    goldset_path: Path,
+    vector_scores_fn: VectorScoresFn | None = None,
+) -> BenchmarkReport:
     """Score the current Relevance Gate over the gold-set; averaged metrics."""
     assets = load_assets(store_dir)
     goldset = load_goldset(goldset_path)
@@ -109,7 +131,7 @@ def run_retrieval_benchmark(store_dir: Path, goldset_path: Path) -> BenchmarkRep
 
     totals = {"r5": 0.0, "r10": 0.0, "mrr": 0.0, "ndcg": 0.0}
     for gq in goldset:
-        ranked = ranked_ids(assets, gq.query)
+        ranked = ranked_ids(assets, gq.query, vector_scores_fn)
         totals["r5"] += recall_at_k(ranked, gq.relevant, 5)
         totals["r10"] += recall_at_k(ranked, gq.relevant, 10)
         totals["mrr"] += mrr_at_k(ranked, gq.relevant, 10)
