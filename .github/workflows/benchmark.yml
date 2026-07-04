@@ -60,7 +60,7 @@ jobs:
             python -m engram.benchmark --store benchmarks/retrieval/store \
               --goldset benchmarks/retrieval/goldset_calibration.jsonl --backend none --json
             echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Semantic fused (backend=local)
         run: |
           {
@@ -73,4 +73,4 @@ jobs:
               --goldset benchmarks/retrieval/goldset_calibration.jsonl \
               --backend local --embed-model "$EMBED_MODEL" --json
             echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"

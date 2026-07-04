@@ -32,10 +32,18 @@ from engram.mcp.install import (
 
 @pytest.fixture
 def fake_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
-    """Sandbox HOME so install writes never touch the real filesystem."""
+    """Sandbox HOME so install writes never touch the real filesystem.
+
+    Also pins ``shutil.which("engram")`` to None: `_engram_command`
+    prefers the absolute binary path when engram is on PATH (it is on
+    CI, usually not under a bare dev venv), which would make every
+    ``command`` assertion environment-dependent. The absolute-path
+    preference has its own dedicated test below.
+    """
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr("engram.mcp.install.shutil.which", lambda name: None)
     yield home
 
 
@@ -104,6 +112,24 @@ class TestInstallClaudeDesktop:
         assert "engram" in config["mcpServers"]
         assert config["mcpServers"]["engram"]["command"] == "engram"
         assert config["mcpServers"]["engram"]["args"] == ["mcp", "serve"]
+
+    def test_prefers_absolute_binary_path_when_on_path(
+        self, fake_home: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # GUI-launched clients (Claude Desktop / Cursor) do not inherit the
+        # user's venv PATH, so the config must carry the absolute path when
+        # the binary is resolvable at install time.
+        monkeypatch.setattr(
+            "engram.mcp.install.shutil.which",
+            lambda name: "/opt/venvs/engram/bin/engram",
+        )
+        result = install_target("claude-desktop")
+        assert result.config_path is not None
+        config = json.loads(result.config_path.read_text(encoding="utf-8"))
+        assert (
+            config["mcpServers"]["engram"]["command"]
+            == "/opt/venvs/engram/bin/engram"
+        )
 
     def test_merges_into_existing_config(self, fake_home: Path) -> None:
         # Pre-existing config with another server

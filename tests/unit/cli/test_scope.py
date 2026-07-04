@@ -56,6 +56,13 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     h = tmp_path / "home"
     h.mkdir()
     monkeypatch.setenv("HOME", str(h))
+    # HOME is sandboxed, so no ~/.gitconfig exists. macOS git auto-derives
+    # an identity from user+hostname (warn only); CI runners hard-fail with
+    # "Author identity unknown". Pin one so publish commits everywhere.
+    monkeypatch.setenv("GIT_AUTHOR_NAME", "engram-tests")
+    monkeypatch.setenv("GIT_AUTHOR_EMAIL", "tests@example.internal")
+    monkeypatch.setenv("GIT_COMMITTER_NAME", "engram-tests")
+    monkeypatch.setenv("GIT_COMMITTER_EMAIL", "tests@example.internal")
     yield h
 
 
