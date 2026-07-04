@@ -4,14 +4,21 @@ Retrieval quality of the Relevance Gate over a committed gold-set
 (`benchmarks/retrieval/`) — so quality is a number that only improves, not a
 vibe. Design: `docs/superpowers/specs/2026-06-27-retrieval-quality-design.md`.
 
-Reproduce with the ratchet test `tests/benchmarks/test_ratchet.py`, or:
+Reproduce with the ratchet test `tests/benchmarks/test_ratchet.py`, or from the shell:
 
-```python
-from pathlib import Path
-from engram.benchmark.runner import run_retrieval_benchmark
-print(run_retrieval_benchmark(Path("benchmarks/retrieval/store"),
-                              Path("benchmarks/retrieval/goldset.jsonl")))
+```bash
+python -m engram.benchmark --store benchmarks/retrieval/store \
+    --goldset benchmarks/retrieval/goldset.jsonl --backend none --json
+
+# semantic (needs `pip install engram[ml]`; downloads the model on first run)
+python -m engram.benchmark --store benchmarks/retrieval/store \
+    --goldset benchmarks/retrieval/goldset.jsonl \
+    --backend local --embed-model intfloat/multilingual-e5-large --json
 ```
+
+The CI job `.github/workflows/benchmark.yml` runs both and publishes the
+numbers to the run summary; the unit-test ratchet freezes the `backend = none`
+floor on every push.
 
 Two gold-sets over one 18-doc store:
 

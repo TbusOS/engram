@@ -1,0 +1,76 @@
+name: Retrieval benchmark (semantic)
+
+# The unit-test ratchet freezes the deterministic BM25 floor on every CI run.
+# This job measures the *semantic* backend with a real embedding model —
+# slower, needs a model download — and publishes the numbers to the run
+# summary so BENCHMARKS.md / the official semantic floor are set from real,
+# reproducible measurements (retrieval-quality design §4.3, §5).
+#
+# Run it manually (workflow_dispatch) per candidate model during model
+# selection; it also runs when the retrieval stack itself changes.
+
+on:
+  workflow_dispatch:
+    inputs:
+      embed_model:
+        description: fastembed model id
+        type: choice
+        default: intfloat/multilingual-e5-large
+        options:
+          - intfloat/multilingual-e5-large
+          - jinaai/jina-embeddings-v2-base-zh
+          - BAAI/bge-small-en-v1.5
+  push:
+    branches: [main]
+    paths:
+      - "cli/engram/relevance/**"
+      - "cli/engram/benchmark/**"
+      - "benchmarks/retrieval/**"
+      - ".github/workflows/benchmark.yml"
+
+env:
+  # Push-triggered runs use the default candidate; dispatch overrides it.
+  EMBED_MODEL: ${{ inputs.embed_model || 'intfloat/multilingual-e5-large' }}
+
+jobs:
+  semantic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          # Pinned: onnxruntime wheel availability lags new CPython releases.
+          python-version: "3.12"
+      - name: Cache embedding models
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/huggingface
+            /tmp/fastembed_cache
+          key: fastembed-${{ env.EMBED_MODEL }}
+      - name: Install (dev + ml extras)
+        run: pip install -e "./cli[dev,ml]"
+      - name: BM25 floor (deterministic reference)
+        run: |
+          {
+            echo "## BM25 (backend=none)"
+            echo '```json'
+            python -m engram.benchmark --store benchmarks/retrieval/store \
+              --goldset benchmarks/retrieval/goldset.jsonl --backend none --json
+            python -m engram.benchmark --store benchmarks/retrieval/store \
+              --goldset benchmarks/retrieval/goldset_calibration.jsonl --backend none --json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Semantic fused (backend=local)
+        run: |
+          {
+            echo "## Fused (backend=local, ${EMBED_MODEL})"
+            echo '```json'
+            python -m engram.benchmark --store benchmarks/retrieval/store \
+              --goldset benchmarks/retrieval/goldset.jsonl \
+              --backend local --embed-model "$EMBED_MODEL" --json
+            python -m engram.benchmark --store benchmarks/retrieval/store \
+              --goldset benchmarks/retrieval/goldset_calibration.jsonl \
+              --backend local --embed-model "$EMBED_MODEL" --json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

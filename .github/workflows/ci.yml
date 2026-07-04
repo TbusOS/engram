@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: pytest + ruff + mypy (py${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Floor (requires-python >= 3.10), a middle, and the latest.
+        python: ["3.10", "3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install (editable, dev extras)
+        run: pip install -e "./cli[dev]"
+      - name: Ruff
+        run: ruff check cli/engram/ tests/
+      - name: Mypy (strict)
+        working-directory: cli
+        run: mypy engram/
+      - name: Pytest (includes the retrieval-benchmark ratchet)
+        run: pytest -q
