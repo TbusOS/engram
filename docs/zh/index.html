@@ -43,7 +43,7 @@
 ════════════════════════════════════════════ -->
 <div style="background:var(--anth-bg-subtle); padding:var(--space-3) var(--space-5); display:flex; align-items:center; gap:var(--space-4); justify-content:center; font-size:14px; font-family:var(--font-heading);">
   <span class="anth-badge" style="background:var(--anth-orange); color:#ffffff;">v0.2 · 语义检索</span>
-  <span>语义检索端到端接通:可选的向量通道(<code>[relevance.semantic]</code> 配置,<code>pip install engram[ml]</code>,默认路径零新增依赖)已接入 <code>engram context pack</code>、MCP server 和 Web Context Preview —— Relevance Gate 内 BM25 与向量排名 RRF 融合,任何失败都平滑回退 BM25。在提交的 gold-set 上实测:recall@5 0.80 → 0.90,MRR@10 0.67 → 0.75(dev 代理模型;正式下限由 CI 真模型设定)。GitHub Actions CI 上线:每次 push 跑 pytest ratchet + ruff + mypy strict(Python 3.10/3.12/3.14)+ 真模型 benchmark job。1331 单测。</span>
+  <span>语义检索端到端接通:可选的向量通道(<code>[relevance.semantic]</code> 配置,<code>pip install engram[ml]</code>,默认路径零新增依赖)已接入 <code>engram context pack</code>、MCP server 和 Web Context Preview —— Relevance Gate 内 BM25 与向量排名 RRF 融合,任何失败都平滑回退 BM25。模型由 CI 上三候选实测对比选定:<code>jina-embeddings-v2-base-zh</code>(Apache-2.0,中英双语,8192 token 上下文)—— 在提交的 gold-set 上对 BM25:recall@10 0.80 → 1.00,nDCG@10 0.70 → 0.83,正式下限已冻结并由 CI 把关。GitHub Actions 检查每次 push:pytest ratchet + ruff + mypy strict(Python 3.10/3.12/3.14)+ 真模型 benchmark job。1333 单测。</span>
   <a class="anth-link" href="https://github.com/TbusOS/engram/discussions">加入讨论区</a>
 </div>
 
