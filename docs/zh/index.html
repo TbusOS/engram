@@ -42,8 +42,8 @@
      B. 公告横幅
 ════════════════════════════════════════════ -->
 <div style="background:var(--anth-bg-subtle); padding:var(--space-3) var(--space-5); display:flex; align-items:center; gap:var(--space-4); justify-content:center; font-size:14px; font-family:var(--font-heading);">
-  <span class="anth-badge" style="background:var(--anth-orange); color:#ffffff;">v0.2 · 自动续接 MVP</span>
-  <span>Web UI 上线:<code>engram web serve</code> 打开本地浏览器看整个 store —— Dashboard、Memory、Workflows、KB、Inbox,以及实时跑 Relevance Gate 的 Context Preview 调试页。纯 stdlib 服务端渲染(无 node/构建、离线可用),默认 127.0.0.1,非环回绑定强制要求 auth。三类资产 + MCP 读写 + inbox 闭环 + Web UI = 完整的本地、不绑 LLM 的记忆系统。1284 单测,ruff + mypy strict 全绿。</span>
+  <span class="anth-badge" style="background:var(--anth-orange); color:#ffffff;">v0.2 · 语义检索</span>
+  <span>语义检索端到端接通:可选的向量通道(<code>[relevance.semantic]</code> 配置,<code>pip install engram[ml]</code>,默认路径零新增依赖)已接入 <code>engram context pack</code>、MCP server 和 Web Context Preview —— Relevance Gate 内 BM25 与向量排名 RRF 融合,任何失败都平滑回退 BM25。在提交的 gold-set 上实测:recall@5 0.80 → 0.90,MRR@10 0.67 → 0.75(dev 代理模型;正式下限由 CI 真模型设定)。GitHub Actions CI 上线:每次 push 跑 pytest ratchet + ruff + mypy strict(Python 3.10/3.12/3.14)+ 真模型 benchmark job。1331 单测。</span>
   <a class="anth-link" href="https://github.com/TbusOS/engram/discussions">加入讨论区</a>
 </div>
 
