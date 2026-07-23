@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 VALID_BACKENDS = ("none", "local", "remote")
+RERANK_TOP_K_MAX = 200
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,10 @@ class SemanticConfig:
     # + the model name, so this is not plumbed to it. Kept for the remote
     # backend / future use.
     model_revision: str | None = None
+    # Opt-out for the cross-encoder while keeping the vector channel:
+    # backend=local loads BOTH models by default; a machine that can't
+    # afford the second download/inference sets rerank_enabled = false.
+    rerank_enabled: bool = True
     rerank_top_k: int = 20
     # remote backend (§5 step 5):
     embed_endpoint: str | None = None
@@ -54,8 +59,14 @@ def parse_semantic_config(raw: dict[str, Any] | None) -> SemanticConfig:
         )
 
     top_k = int(raw.get("rerank_top_k", 20))
-    if top_k <= 0:
-        raise ValueError(f"[relevance.semantic] rerank_top_k must be > 0, got {top_k}")
+    # Upper clamp (security review M1): every reranked doc is one
+    # cross-encoder inference per query — an unbounded top_k lets a single
+    # config line pin the long-running servers' CPU. 200 = 10x the default.
+    if top_k <= 0 or top_k > RERANK_TOP_K_MAX:
+        raise ValueError(
+            f"[relevance.semantic] rerank_top_k must be in 1..{RERANK_TOP_K_MAX}, "
+            f"got {top_k}"
+        )
 
     return SemanticConfig(
         backend=backend,
@@ -64,6 +75,7 @@ def parse_semantic_config(raw: dict[str, Any] | None) -> SemanticConfig:
         ),
         rerank_model=str(raw.get("rerank_model", "BAAI/bge-reranker-base")),
         model_revision=_opt_str(raw, "model_revision"),
+        rerank_enabled=bool(raw.get("rerank_enabled", True)),
         rerank_top_k=top_k,
         embed_endpoint=_opt_str(raw, "embed_endpoint"),
         embed_api_model=_opt_str(raw, "embed_api_model"),

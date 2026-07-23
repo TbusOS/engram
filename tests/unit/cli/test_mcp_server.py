@@ -421,6 +421,13 @@ def test_tools_call_context_pack_vector_rescues_zero_bm25_doc(
         def vector_scores(self, query: str, assets: object) -> dict[str, float]:
             return {a.id: (1.0 if "kernel" in a.id else 0.0) for a in assets}  # type: ignore[attr-defined]
 
+        def reranker(self) -> None:
+            return None
+
+        @property
+        def rerank_top_k(self) -> int:
+            return 20
+
     monkeypatch.setattr(
         "engram.relevance.semantic.scoring.get_process_scorer",
         lambda: StubScorer(),
@@ -435,6 +442,70 @@ def test_tools_call_context_pack_vector_rescues_zero_bm25_doc(
     payload = json.loads(resp["result"]["content"][0]["text"])
     included = [c["id"] for c in payload["included"]]
     assert any("kernel" in id_ for id_ in included)
+
+
+def test_tools_call_context_pack_reranker_orders_top(
+    ctx: ServerContext, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stage 5.5 wiring: the process scorer's reranker decides the top of the
+    ranked pack — its preference flips the winner between two rescued docs."""
+    runner = CliRunner()
+    result = runner.invoke(
+        cli,
+        [
+            "--dir",
+            str(project),
+            "memory",
+            "add",
+            "--type",
+            "project",
+            "--name",
+            "caching",
+            "--description",
+            "cache notes",
+            "--body",
+            "Cache invalidation strategy notes.",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+
+    class StubScorer:
+        def __init__(self, fragment: str) -> None:
+            self._fragment = fragment
+
+        def vector_scores(self, query: str, assets: object) -> dict[str, float]:
+            return {a.id: 1.0 for a in assets}  # type: ignore[attr-defined]
+
+        def reranker(self) -> object:
+            fragment = self._fragment
+
+            class _Prefer:
+                def rerank(self, query: str, docs: list[str]) -> list[float]:
+                    return [1.0 if fragment in d else 0.0 for d in docs]
+
+            return _Prefer()
+
+        @property
+        def rerank_top_k(self) -> int:
+            return 20
+
+    def top_for(fragment: str) -> str:
+        monkeypatch.setattr(
+            "engram.relevance.semantic.scoring.get_process_scorer",
+            lambda: StubScorer(fragment),
+        )
+        resp = dispatch(
+            _rpc(
+                "tools/call",
+                {"name": "engram_context_pack", "arguments": {"task": "zzz qqq xxx"}},
+            ),
+            ctx,
+        )
+        payload = json.loads(resp["result"]["content"][0]["text"])
+        return str(payload["included"][0]["id"])
+
+    assert "kernel" in top_for("kernel mm")
+    assert "caching" in top_for("Cache invalidation")
 
 
 def test_tools_call_context_pack_semantic_import_error_is_tool_error(

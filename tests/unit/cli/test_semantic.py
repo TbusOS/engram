@@ -80,6 +80,24 @@ def test_parse_rejects_nonpositive_top_k() -> None:
         parse_semantic_config({"backend": "local", "rerank_top_k": 0})
 
 
+def test_parse_rejects_oversized_top_k() -> None:
+    """Every reranked doc is a cross-encoder inference; an unbounded top_k
+    lets one config line turn each query into thousands of inferences on
+    the long-running servers (security review M1). 200 = 10x the default."""
+    with pytest.raises(ValueError, match="rerank_top_k"):
+        parse_semantic_config({"backend": "local", "rerank_top_k": 201})
+    assert parse_semantic_config({"backend": "local", "rerank_top_k": 200}).rerank_top_k == 200
+
+
+def test_parse_rerank_enabled_toggle() -> None:
+    """``rerank_enabled = false`` keeps the vector channel but skips the
+    cross-encoder — the opt-out for machines that don't want a second model
+    download (review MEDIUM: local must not imply both models silently)."""
+    assert parse_semantic_config({"backend": "local"}).rerank_enabled is True
+    cfg = parse_semantic_config({"backend": "local", "rerank_enabled": False})
+    assert cfg.rerank_enabled is False
+
+
 def test_api_keys_never_in_repr() -> None:
     cfg = SemanticConfig(
         backend="remote", embed_api_key="SECRET-EMBED", rerank_api_key="SECRET-RERANK"

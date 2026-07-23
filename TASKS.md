@@ -4,7 +4,7 @@
 
 **Version target**: v0.2.0 (first public release) and beyond
 **Status**: active — claim tasks via GitHub Issue + self-assign
-**Last updated**: 2026-06-27
+**Last updated**: 2026-07-24
 **Canonical**: https://github.com/TbusOS/engram/blob/main/TASKS.md
 
 > **Board reconciled against `git log` at HEAD `81a9b6f` on 2026-06-27.** The 2026-06-14 pass left several shipped tasks stale. This audit flips **T-96** → done and **T-189** → done, marks **T-92**/**T-97** partial, and reconciles **M7** (web UI shipped via stdlib server-side rendering, not FastAPI + SvelteKit — see the M7 note; T-110/T-114 abandoned as superseded). Verified status, not invented: each flip cites a commit or file. Authority chain unchanged: SPEC > DESIGN > TASKS.
@@ -117,7 +117,7 @@ After M8, work shifts to P2 items from DESIGN §13.3: multi-machine sync daemon,
 | ID | Task | Status | Owner | Depends on | Notes |
 |----|------|--------|-------|------------|-------|
 | T-40 | `engram/relevance/gate.py` — DESIGN §5.1 7-stage pipeline | done | | T-14, T-42, T-43 | Pure function `run_relevance_gate(RelevanceRequest) -> RelevanceResult`. Six active stages: mandatory bypass (Stage 1) → BM25 recall (Stage 2/T-42) → vector recall (Stage 3, T-41 placeholder, no-op pass-through) → temporal boost (Stage 4/T-43) → scope + enforcement weighting (Stage 5, reads from `relevance/weights.py`) → greedy budget pack by score-per-token (Stage 6). Zero-match docs are dropped; mandatory assets are kept separate from the ranked list. Recency decay + temporal multiplier both gated on presence of a temporal phrase — old curated rules don't get decayed out when the query has no "yesterday"/"last week" intent. 11 new tests |
-| T-41 | `engram/relevance/embedder.py` — bge-reranker-v2-m3 local default + config for cloud providers | todo | | T-40 | Lazy-load model on first use; falls back to BM25-only if model absent |
+| T-41 | `engram/relevance/embedder.py` — bge-reranker-v2-m3 local default + config for cloud providers | done | | T-40 | [done 2026-07-04, superseded layout: shipped as `engram/relevance/semantic/{base,config,factory,local,scoring}.py` (retrieval-quality spec §4.1), not a single embedder.py. Lazy fastembed load, BM25 fallback, `engram[ml]` extra. Default models selected by measured CI fly-off: `jinaai/jina-embeddings-v2-base-zh` + `BAAI/bge-reranker-base` (bge-m3 family is not fastembed-native). Remote/cloud providers = retrieval spec §5 step 5, still open] |
 | T-42 | `engram/relevance/bm25.py` + stop word list | done | | — | New module. `STOP_WORDS` frozenset(32) + `MIN_TOKEN_LENGTH=3` token filter per DESIGN §17. `tokenize()` lowercases, splits non-alnum, drops stop words + short tokens. Okapi-BM25 k1=1.5 b=0.75 (MemPalace baseline); zero-score docs dropped rather than appended with 0. `engram.commands.memory` re-exports `bm25_scores` for backward compat (old tests pass unchanged). 16 new tests |
 | T-43 | `engram/relevance/temporal.py` — "N weeks ago" parsing + date boost | done | | — | New module. `parse_temporal_hint(query, now)` recognizes today/yesterday/last week/last month/N {days,weeks,months} ago; returns the earliest-matching reference date or None. `temporal_distance_multiplier(candidate, reference)` in `[0.6, 1.0]`; linear decay across a 30-day window (0 days → 0.6 = 40% distance reduction, ≥30 days → 1.0). Months normalized to 30 days for deterministic arithmetic (calendar-aware is M5+). 18 new tests |
 | T-44 | Scope + enforcement weighting + recency decay in Relevance Gate | todo | | T-41, T-42, T-43 | `confidence_score` from DESIGN §9 feeds recency decay |
@@ -193,8 +193,8 @@ After M8, work shifts to P2 items from DESIGN §13.3: multi-machine sync daemon,
 
 | ID | Task | Status | Owner | Depends on | Notes |
 |----|------|--------|-------|------------|-------|
-| T-150r | Replace Stage 3 fusion with RRF (G-01) | todo | | T-40 | Reciprocal Rank Fusion of BM25 rank + vector rank; replaces hardcoded `fused_dist = dist * (1 - 0.30 * overlap)` |
-| T-151r | Stage 7.5 cross-encoder rerank (G-02) | todo | | T-40, T-150r | bge-reranker-v2-m3 over top-20; configurable model; CPU + GPU paths |
+| T-150r | Replace Stage 3 fusion with RRF (G-01) | done | | T-40 | [done 2026-07-04 (`3be2887`..`8907023`): RRF fusion with harmonic-rank base + competition ranking; measured on the committed gold-sets (BM25 0.800/0.670 → fused 0.900/0.781 rel MRR); see benchmarks/BENCHMARKS.md] |
+| T-151r | Stage 5.5 cross-encoder rerank (G-02) | done | | T-40, T-150r | [done 2026-07-24: `RelevanceRequest.reranker` + `rerank_top_k` (default 20), block score-envelope reassignment, degradation on crash/bad output; wired into context pack / MCP / web / benchmark. Measured full stack rel **1.000/1.000/0.950/0.963** (was 0.900/1.000/0.781/0.833); floors frozen. Model is `BAAI/bge-reranker-base` (the only fastembed-native commercial-licensed cross-encoder — the row's original bge-reranker-v2-m3 is not fastembed-native; custom-ONNX path stays a config option). CPU/ONNX only; GPU path not needed at this corpus size] |
 | T-188 | `engram wisdom report` ASCII curves (6 metrics) | done | | T-170 | `engram/wisdom/` multi-file (DESIGN §4.2): types (Curve / Sample / WisdomReport) + curves.py (6 per-curve compute_* reading from usage.jsonl) + ascii_render.py (Unicode-block sparkline ▁▂▃▄▅▆▇█). All 6 curves implement empty-data graceful degradation (`insufficient` flag + actionable hint). text + json output formats. C5 / C2 still proxy-form pending T-189 / cross-task clustering. 11 unit tests, 722 total |
 
 #### Week 8 — Consistency 4-phase + auto-merge proposals (提升 C5)

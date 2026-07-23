@@ -14,6 +14,11 @@ python -m engram.benchmark --store benchmarks/retrieval/store \
 python -m engram.benchmark --store benchmarks/retrieval/store \
     --goldset benchmarks/retrieval/goldset.jsonl \
     --backend local --embed-model intfloat/multilingual-e5-large --json
+
+# full stack: fused + Stage 5.5 cross-encoder rerank (T-151r)
+python -m engram.benchmark --store benchmarks/retrieval/store \
+    --goldset benchmarks/retrieval/goldset.jsonl \
+    --backend local --rerank --json
 ```
 
 The CI job `.github/workflows/benchmark.yml` runs both and publishes the
@@ -31,6 +36,10 @@ Two gold-sets over one 18-doc store:
 
 | Date | Gold-set | Backend | recall@5 | recall@10 | MRR@10 | nDCG@10 | n |
 |------|----------|---------|----------|-----------|--------|---------|---|
+| 2026-07-24 | relevance | **local + rerank (jina + bge-reranker-base — the full stack)** | **1.000** | **1.000** | **0.950** | **0.963** | 10 |
+| 2026-07-24 | calibration | local + rerank (jina + bge-reranker-base) | 0.600 | 0.600 | 0.600 | 0.600 | 5 |
+| 2026-07-24 | relevance | none + rerank (BM25 + bge-reranker-base) | 0.800 | 0.800 | 0.750 | 0.763 | 10 |
+| 2026-07-24 | calibration | none + rerank (BM25 + bge-reranker-base) | 0.600 | 0.600 | 0.600 | 0.600 | 5 |
 | 2026-07-04 | relevance | **local (jina-v2-base-zh, CI — selected)** | 0.900 | 1.000 | 0.781 | 0.833 | 10 |
 | 2026-07-04 | calibration | **local (jina-v2-base-zh, CI — selected)** | 0.600 | 0.600 | 0.600 | 0.600 | 5 |
 | 2026-07-04 | relevance | local (e5-large, CI) | 0.900 | 1.000 | 0.746 | 0.808 | 10 |
@@ -59,6 +68,20 @@ semantic floors are committed in `floor_semantic.json`; the benchmark workflow
 gates on them whenever it runs the selected model. `local (proxy)` = the
 earlier dev preview with cached `bge-small-en-v1.5`. The 2026-06-27 row is the
 pre-expansion 12-doc baseline, kept for history.
+
+**Rerank (2026-07-24, T-151r): Stage 5.5 cross-encoder over the top-20** —
+measured with the same harness, fastembed 0.8, `BAAI/bge-reranker-base` (the
+only fastembed-native commercially-licensed cross-encoder). The predicted
+largest lift landed: full stack relevance MRR@10 0.781 → **0.950** (9 of 10
+queries rank the relevant doc first), nDCG@10 0.833 → **0.963**, recall@5
+0.900 → **1.000**. The isolation run (`--backend none --rerank`) shows the
+rerank alone lifts BM25 MRR 0.670 → 0.750 but cannot recover recall (0.800 —
+a reranker only reorders what recall already surfaced): recall belongs to the
+vector channel, precision-at-top to the cross-encoder, which is exactly the
+two-stage design. Calibration is unchanged (0.600 across semantic modes) —
+rerank-score ties settle by scope/enforcement, so the Stage-5 multiplier
+discipline survives reranking. Full-stack floors frozen in
+`floor_semantic.json` (`relevance_rerank` / `calibration_rerank`).
 
 ## Reading the baselines
 

@@ -53,6 +53,72 @@ def test_missing_goldset_fails_cleanly(capsys: pytest.CaptureFixture[str]) -> No
     assert "gold-set" in capsys.readouterr().err
 
 
+def test_rerank_flag_without_fastembed_fails_actionably(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import importlib.util
+
+    if importlib.util.find_spec("fastembed") is not None:
+        pytest.skip("fastembed installed; this asserts the missing-extra path")
+    exit_code = main(
+        [
+            "--store",
+            str(_STORE),
+            "--goldset",
+            str(_GOLDSET),
+            "--backend",
+            "none",
+            "--rerank",
+        ]
+    )
+    assert exit_code == 2
+    assert "engram[ml]" in capsys.readouterr().err
+
+
+def test_rerank_build_degrade_fails_loudly_not_silently(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If the reranker build degrades to None (bad model id, network), the
+    harness must exit 2, not publish embed-only numbers labeled rerank=true
+    (review LOW: the CI floor would gate a lie)."""
+    monkeypatch.setattr(
+        "engram.benchmark.__main__._build_reranker", lambda enabled, model: None
+    )
+    exit_code = main(
+        [
+            "--store",
+            str(_STORE),
+            "--goldset",
+            str(_GOLDSET),
+            "--backend",
+            "none",
+            "--rerank",
+        ]
+    )
+    assert exit_code == 2
+    assert "rerank" in capsys.readouterr().err
+
+
+def test_json_payload_reports_rerank_state(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    exit_code = main(
+        [
+            "--store",
+            str(_STORE),
+            "--goldset",
+            str(_GOLDSET),
+            "--backend",
+            "none",
+            "--json",
+        ]
+    )
+    assert exit_code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["rerank"] is False
+    assert payload["rerank_model"] is None
+
+
 def test_local_backend_without_fastembed_fails_actionably(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

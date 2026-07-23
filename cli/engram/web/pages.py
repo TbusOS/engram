@@ -354,16 +354,23 @@ def render_context(root: Path, *, task: str = "", budget: int = 4000) -> str:
 _semantic_degraded = False
 
 
-def _preview_vector_scores(task: str, assets: list[Any]) -> dict[str, float]:
-    """Stage-3 vector channel for the preview; degrades to BM25, never raises."""
+def _preview_semantic(
+    task: str, assets: list[Any]
+) -> tuple[dict[str, float], Any, int]:
+    """Stage-3 + Stage-5.5 signals ``(vector_scores, reranker, top_k)`` for
+    the preview; degrades to BM25, never raises. The degraded top_k value is
+    irrelevant — the gate ignores it when the reranker is ``None``."""
     global _semantic_degraded
     if _semantic_degraded:
-        return {}
+        return ({}, None, 20)
     from engram.relevance.semantic import scoring as semantic_scoring
 
     try:
-        return dict(
-            semantic_scoring.get_process_scorer().vector_scores(task, assets)
+        scorer = semantic_scoring.get_process_scorer()
+        return (
+            dict(scorer.vector_scores(task, assets)),
+            scorer.reranker(),
+            scorer.rerank_top_k,
         )
     except Exception:
         _semantic_degraded = True
@@ -372,7 +379,7 @@ def _preview_vector_scores(task: str, assets: list[Any]) -> dict[str, float]:
             "(restart the web server after fixing the config)",
             exc_info=True,
         )
-        return {}
+        return ({}, None, 20)
 
 
 def _run_gate(root: Path, task: str, budget: int) -> dict[str, Any]:
@@ -408,7 +415,7 @@ def _run_gate(root: Path, task: str, budget: int) -> dict[str, Any]:
                     size_bytes=p.stat().st_size,
                 )
             )
-    vector_scores = _preview_vector_scores(task, assets)
+    vector_scores, reranker, rerank_top_k = _preview_semantic(task, assets)
     res = run_relevance_gate(
         RelevanceRequest(
             query=task,
@@ -416,6 +423,8 @@ def _run_gate(root: Path, task: str, budget: int) -> dict[str, Any]:
             budget_tokens=budget,
             now=date.today(),
             vector_scores=vector_scores,
+            reranker=reranker,
+            rerank_top_k=rerank_top_k,
         )
     )
     return {

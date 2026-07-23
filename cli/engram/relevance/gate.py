@@ -15,6 +15,10 @@ Orchestrates six stages of candidate selection for a given query:
    (T-43).
 5. **Scope + enforcement weighting** — project > user > team > org;
    mandatory > default > hint (T-38).
+5.5. **Cross-encoder rerank** — when the caller supplies a built
+   ``Reranker``, the top ``rerank_top_k`` candidates are reordered by
+   the cross-encoder before packing; absent or failing, the Stage-5
+   order stands (T-151r).
 6. **Budget pack** — greedy fill by score-per-token; the tail that
    doesn't fit is reported as ``excluded_due_to_budget`` for the
    caller's diagnostics.
@@ -29,10 +33,11 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 
 from engram.relevance.bm25 import bm25_scores
+from engram.relevance.semantic.base import Reranker
 from engram.relevance.temporal import (
     parse_temporal_hint,
     temporal_distance_multiplier,
@@ -100,6 +105,10 @@ class RankedCandidate:
     enforcement_weight: float
     final_score: float
     tokens_est: int
+    # Stage 5.5 (T-151r) diagnostics: the cross-encoder's raw relevance score
+    # when this candidate was in the reranked block, ``None`` for the tail (or
+    # when no reranker ran). ``final_score`` already reflects the rerank.
+    rerank_score: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +151,15 @@ class RelevanceRequest:
     rrf_k: int = 60
     rrf_weight_bm25: float = 1.0
     rrf_weight_vector: float = 1.0
+    # Stage 5.5 (T-151r): optional cross-encoder rerank. The caller supplies a
+    # built ``Reranker`` (build once, reuse — a local model load is hundreds of
+    # MB); the gate reranks the top ``rerank_top_k`` Stage-5 candidates before
+    # the budget pack. ``None`` (default) keeps the Stage-5 order — identical
+    # behavior, zero dependency. A reranker that crashes, returns the wrong
+    # count, or returns non-finite scores degrades to the Stage-5 order for
+    # this query (``RelevanceResult.rerank_degraded``); retrieval never fails.
+    reranker: Reranker | None = None
+    rerank_top_k: int = 20
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +174,10 @@ class RelevanceResult:
     # ``task_hash`` was supplied or no sessions matched.
     sessions: tuple[SessionContinuation, ...] = ()
     sessions_tokens: int = 0
+    # Stage 5.5: True when a reranker was supplied but its output could not be
+    # used (crash / wrong length / non-finite scores) — the ranking fell back
+    # to the Stage-5 order. The caller decides whether to log.
+    rerank_degraded: bool = False
 
 
 def _tokens(asset: Asset) -> int:
@@ -224,6 +246,42 @@ def _rrf_fuse(
             score += w_vector / (k + vr[id_])
         fused[id_] = score
     return fused
+
+
+def _apply_rerank(
+    reranker: Reranker,
+    query: str,
+    block: Sequence[RankedCandidate],
+) -> list[RankedCandidate] | None:
+    """Rerank ``block`` (Stage-5 order) with the cross-encoder.
+
+    Returns the reordered block with the block's final-score multiset
+    re-assigned positionally (best rerank -> highest existing score), or
+    ``None`` when the reranker's output is unusable — a crash, a wrong-length
+    result, or non-finite scores. The caller treats ``None`` as "keep the
+    Stage-5 order"; a bad model must degrade retrieval, never break it.
+    """
+    try:
+        scores = [float(s) for s in reranker.rerank(query, [c.asset.body for c in block])]
+    except Exception:
+        return None
+    if len(scores) != len(block) or not all(math.isfinite(s) for s in scores):
+        return None
+
+    scored = sorted(
+        zip(block, scores, strict=True),
+        key=lambda cs: (
+            -cs[1],
+            -cs[0].scope_weight,
+            -cs[0].enforcement_weight,
+            cs[0].asset.id,
+        ),
+    )
+    envelope = sorted((c.final_score for c in block), reverse=True)
+    return [
+        replace(c, final_score=env, rerank_score=s)
+        for (c, s), env in zip(scored, envelope, strict=True)
+    ]
 
 
 def select_session_continuations(
@@ -388,6 +446,26 @@ def run_relevance_gate(request: RelevanceRequest) -> RelevanceResult:
     # benchmark. (Scope/enforcement already settled fused-base ties upstream.)
     ranked.sort(key=lambda c: (-c.final_score, c.asset.id))
 
+    # ------------- Stage 5.5 — cross-encoder rerank (T-151r) -----
+    # The cross-encoder reads the full query x body text, so within the top
+    # block its order replaces Stage 5's. The block's *scores* are not
+    # replaced: the cross-encoder emits raw logits on an arbitrary scale, so
+    # the block's existing final-score multiset is re-assigned to the new
+    # order instead. That keeps the block's score envelope — the tail's
+    # *ranking* stays below the block's (inclusion is still Stage 6's
+    # density call under tight budgets), and the density pack values the
+    # promoted doc as the block's best. Rerank-score ties settle by scope
+    # then enforcement then id, the same discipline as the fused path.
+    rerank_degraded = False
+    if request.reranker is not None and ranked:
+        block = ranked[: request.rerank_top_k]
+        if block:
+            reranked = _apply_rerank(request.reranker, request.query, block)
+            if reranked is None:
+                rerank_degraded = True
+            else:
+                ranked = reranked + ranked[len(block) :]
+
     # ------------- Stage 6 — budget pack -------------------
     # Greedy fill by score-per-token descending (DESIGN §5.1 Stage 7).
     remaining_budget = request.budget_tokens
@@ -405,8 +483,17 @@ def run_relevance_gate(request: RelevanceRequest) -> RelevanceResult:
             excluded.append(c)
 
     # Re-sort kept candidates by their final score so the caller's output
-    # respects the ranking order, not the packing order.
-    included.sort(key=lambda c: (-c.final_score, c.asset.id))
+    # respects the ranking order, not the packing order. Equal final scores
+    # (envelope re-assignment hands a Stage-5 tie the same score) settle by
+    # the cross-encoder's own score first — id must not override the
+    # reranker's decision between near-duplicates — then id for determinism.
+    included.sort(
+        key=lambda c: (
+            -c.final_score,
+            -(c.rerank_score if c.rerank_score is not None else float("-inf")),
+            c.asset.id,
+        )
+    )
 
     return RelevanceResult(
         included=tuple(included),
@@ -416,4 +503,5 @@ def run_relevance_gate(request: RelevanceRequest) -> RelevanceResult:
         budget=request.budget_tokens,
         sessions=sessions,
         sessions_tokens=sessions_tokens,
+        rerank_degraded=rerank_degraded,
     )

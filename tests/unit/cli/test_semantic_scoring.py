@@ -342,3 +342,139 @@ def test_overlong_query_is_capped_before_embedding() -> None:
     )
     scorer.vector_scores("alpha " * 10_000, [_asset("local/a", "alpha")])
     assert len(embedder.calls[0][0]) == QUERY_EMBED_MAX_CHARS
+
+
+# ------------------------------------------------------------------
+# SemanticScorer.reranker — caller-side Stage 5.5 (T-151r)
+# ------------------------------------------------------------------
+
+
+class RecordingReranker:
+    """Deterministic Reranker stub: fixed score per doc, records calls."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, list[str]]] = []
+
+    def rerank(self, query: str, docs: list[str]) -> list[float]:
+        self.calls.append((query, list(docs)))
+        return [float(len(d)) for d in docs]
+
+
+class ExplodingReranker:
+    def rerank(self, query: str, docs: list[str]) -> list[float]:
+        raise RuntimeError("onnx session crashed")
+
+
+def test_reranker_backend_none_returns_none_without_building() -> None:
+    def factory(cfg: SemanticConfig) -> RecordingReranker:
+        raise AssertionError("factory must not be called for backend=none")
+
+    scorer = SemanticScorer(SemanticConfig(), reranker_factory=factory)
+    assert scorer.reranker() is None
+
+
+def test_reranker_built_once_across_calls() -> None:
+    built: list[RecordingReranker] = []
+
+    def factory(cfg: SemanticConfig) -> RecordingReranker:
+        built.append(RecordingReranker())
+        return built[-1]
+
+    scorer = SemanticScorer(SemanticConfig(backend="local"), reranker_factory=factory)
+    first = scorer.reranker()
+    second = scorer.reranker()
+    assert first is not None
+    assert first is second
+    assert len(built) == 1
+
+
+def test_reranker_import_error_propagates() -> None:
+    def factory(cfg: SemanticConfig) -> RecordingReranker:
+        raise ImportError("local semantic backend needs fastembed — `pip install engram[ml]`")
+
+    scorer = SemanticScorer(SemanticConfig(backend="local"), reranker_factory=factory)
+    with pytest.raises(ImportError, match=r"engram\[ml\]"):
+        scorer.reranker()
+
+
+def test_reranker_build_crash_degrades_permanently_and_logs_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    calls = {"n": 0}
+
+    def factory(cfg: SemanticConfig) -> RecordingReranker:
+        calls["n"] += 1
+        raise RuntimeError("model load crashed")
+
+    scorer = SemanticScorer(SemanticConfig(backend="local"), reranker_factory=factory)
+    with caplog.at_level(logging.WARNING, logger="engram.relevance.semantic"):
+        assert scorer.reranker() is None
+        assert scorer.reranker() is None
+    assert calls["n"] == 1  # no retry storm: one build attempt per scorer
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+
+
+def test_reranker_wrapper_caps_overlong_query() -> None:
+    from engram.relevance.semantic.scoring import QUERY_EMBED_MAX_CHARS
+
+    inner = RecordingReranker()
+    scorer = SemanticScorer(
+        SemanticConfig(backend="local"), reranker_factory=lambda cfg: inner
+    )
+    reranker = scorer.reranker()
+    assert reranker is not None
+    scores = reranker.rerank("alpha " * 10_000, ["doc one", "doc two longer"])
+    assert len(inner.calls[0][0]) == QUERY_EMBED_MAX_CHARS
+    assert scores == [float(len("doc one")), float(len("doc two longer"))]
+
+
+def test_reranker_disabled_by_config_returns_none_without_building() -> None:
+    def factory(cfg: SemanticConfig) -> RecordingReranker:
+        raise AssertionError("factory must not be called when rerank is disabled")
+
+    scorer = SemanticScorer(
+        SemanticConfig(backend="local", rerank_enabled=False),
+        reranker_factory=factory,
+    )
+    assert scorer.reranker() is None
+
+
+def test_reranker_wrapper_caps_overlong_docs() -> None:
+    """Each doc is capped before it reaches the cross-encoder: the ONNX
+    tokenizer does O(len) work on the full string before its 512-token
+    truncation, so an oversized body must not buy per-query CPU on the
+    long-running servers (security review M1)."""
+    from engram.relevance.semantic.scoring import DOC_RERANK_MAX_CHARS
+
+    inner = RecordingReranker()
+    scorer = SemanticScorer(
+        SemanticConfig(backend="local"), reranker_factory=lambda cfg: inner
+    )
+    reranker = scorer.reranker()
+    assert reranker is not None
+    reranker.rerank("alpha", ["x" * (DOC_RERANK_MAX_CHARS * 3), "short"])
+    sent_docs = inner.calls[0][1]
+    assert len(sent_docs[0]) == DOC_RERANK_MAX_CHARS
+    assert sent_docs[1] == "short"
+
+
+def test_reranker_wrapper_logs_inference_failure_once_and_reraises(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The wrapper logs the first inference crash (the gate silently falls
+    back to the Stage-5 order — someone must say why) then re-raises so the
+    gate's degradation path engages. Later crashes stay quiet."""
+    scorer = SemanticScorer(
+        SemanticConfig(backend="local"),
+        reranker_factory=lambda cfg: ExplodingReranker(),
+    )
+    reranker = scorer.reranker()
+    assert reranker is not None
+    with caplog.at_level(logging.WARNING, logger="engram.relevance.semantic"):
+        with pytest.raises(RuntimeError, match="onnx session crashed"):
+            reranker.rerank("alpha", ["doc"])
+        with pytest.raises(RuntimeError, match="onnx session crashed"):
+            reranker.rerank("alpha", ["doc"])
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1

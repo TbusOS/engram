@@ -22,6 +22,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from engram.benchmark.runner import VectorScoresFn, run_retrieval_benchmark
+from engram.relevance.semantic.base import Reranker
 
 
 def _build_scorer_fn(backend: str, embed_model: str | None) -> VectorScoresFn | None:
@@ -35,6 +36,25 @@ def _build_scorer_fn(backend: str, embed_model: str | None) -> VectorScoresFn | 
     else:
         cfg = SemanticConfig(backend=backend)
     return SemanticScorer(cfg).vector_scores
+
+
+def _build_reranker(enabled: bool, rerank_model: str | None) -> Reranker | None:
+    """Build the local cross-encoder for ``--rerank``.
+
+    Independent of ``--backend`` so the harness can isolate the rerank
+    lift: ``--backend none --rerank`` measures BM25 + rerank without the
+    vector channel; ``--backend local --rerank`` measures the full stack.
+    """
+    if not enabled:
+        return None
+    from engram.relevance.semantic.config import SemanticConfig
+    from engram.relevance.semantic.scoring import SemanticScorer
+
+    if rerank_model:
+        cfg = SemanticConfig(backend="local", rerank_model=rerank_model)
+    else:
+        cfg = SemanticConfig(backend="local")
+    return SemanticScorer(cfg).reranker()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -55,6 +75,17 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="embedding model for --backend local (default: the config default)",
     )
+    parser.add_argument(
+        "--rerank",
+        action="store_true",
+        help="Stage 5.5 cross-encoder rerank (works with either --backend; "
+        "needs engram[ml] and downloads the rerank model on first use)",
+    )
+    parser.add_argument(
+        "--rerank-model",
+        default=None,
+        help="cross-encoder model for --rerank (default: the config default)",
+    )
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     args = parser.parse_args(argv)
 
@@ -67,17 +98,34 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         fn = _build_scorer_fn(args.backend, args.embed_model)
-        report = run_retrieval_benchmark(args.store, args.goldset, fn)
+        reranker = _build_reranker(args.rerank, args.rerank_model)
+        if args.rerank and reranker is None:
+            # The scorer degrades a non-ImportError build crash to None; for
+            # retrieval that is the right call, but the harness must not
+            # publish embed-only numbers labeled rerank=true.
+            print(
+                "error: --rerank requested but the reranker failed to build "
+                "(bad model id? see the warning log)",
+                file=sys.stderr,
+            )
+            return 2
+        report = run_retrieval_benchmark(args.store, args.goldset, fn, reranker)
     except ImportError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
     if args.json:
-        payload = {"backend": args.backend, "embed_model": args.embed_model}
+        payload = {
+            "backend": args.backend,
+            "embed_model": args.embed_model,
+            "rerank": bool(args.rerank),
+            "rerank_model": args.rerank_model,
+        }
         payload.update(asdict(report))
         print(json.dumps(payload, indent=2))
     else:
-        print(f"backend={args.backend} n={report.n_queries}")
+        rerank_note = " rerank=on" if args.rerank else ""
+        print(f"backend={args.backend}{rerank_note} n={report.n_queries}")
         print(f"recall@5  = {report.recall_at_5:.3f}")
         print(f"recall@10 = {report.recall_at_10:.3f}")
         print(f"MRR@10    = {report.mrr_at_10:.3f}")

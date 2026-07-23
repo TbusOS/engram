@@ -20,6 +20,7 @@ from pathlib import Path
 from engram.benchmark.metrics import mrr_at_k, ndcg_at_k, recall_at_k
 from engram.core.frontmatter import FrontmatterError, parse_file
 from engram.relevance.gate import Asset, RelevanceRequest, run_relevance_gate
+from engram.relevance.semantic.base import Reranker
 
 # Fixed "now" so the benchmark is deterministic. The gold-set's temporal
 # queries resolve relative to this date (e.g. "last week" -> 2025-12-25), and
@@ -100,6 +101,8 @@ def ranked_ids(
     assets: Sequence[Asset],
     query: str,
     vector_scores_fn: VectorScoresFn | None = None,
+    reranker: Reranker | None = None,
+    rerank_top_k: int = 20,
 ) -> list[str]:
     """Run the gate and return ranked asset ids: mandatory first, then by score."""
     vector_scores: Mapping[str, float] = (
@@ -111,6 +114,8 @@ def ranked_ids(
         budget_tokens=_UNBOUNDED_BUDGET,
         now=_FIXED_DATE,
         vector_scores=vector_scores,
+        reranker=reranker,
+        rerank_top_k=rerank_top_k,
     )
     result = run_relevance_gate(req)
     ids = [a.id for a in result.mandatory]
@@ -122,6 +127,8 @@ def run_retrieval_benchmark(
     store_dir: Path,
     goldset_path: Path,
     vector_scores_fn: VectorScoresFn | None = None,
+    reranker: Reranker | None = None,
+    rerank_top_k: int = 20,
 ) -> BenchmarkReport:
     """Score the current Relevance Gate over the gold-set; averaged metrics."""
     assets = load_assets(store_dir)
@@ -131,7 +138,7 @@ def run_retrieval_benchmark(
 
     totals = {"r5": 0.0, "r10": 0.0, "mrr": 0.0, "ndcg": 0.0}
     for gq in goldset:
-        ranked = ranked_ids(assets, gq.query, vector_scores_fn)
+        ranked = ranked_ids(assets, gq.query, vector_scores_fn, reranker, rerank_top_k)
         totals["r5"] += recall_at_k(ranked, gq.relevant, 5)
         totals["r10"] += recall_at_k(ranked, gq.relevant, 10)
         totals["mrr"] += mrr_at_k(ranked, gq.relevant, 10)

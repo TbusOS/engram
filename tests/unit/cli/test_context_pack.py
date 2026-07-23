@@ -375,10 +375,11 @@ def test_context_pack_vector_scores_reach_the_gate(
 ) -> None:
     # Nonsense query: BM25 recalls nothing, so only the stubbed vector
     # channel can pull the k8s memory into the ranked pack.
-    def fake_scores(task: str, assets: object) -> dict[str, float]:
-        return {a.id: (1.0 if "k8s" in a.id else 0.0) for a in assets}  # type: ignore[attr-defined]
+    def fake_signals(task: str, assets: object) -> object:
+        scores = {a.id: (1.0 if "k8s" in a.id else 0.0) for a in assets}  # type: ignore[attr-defined]
+        return (scores, None, 20)
 
-    monkeypatch.setattr("engram.commands.context._semantic_scores", fake_scores)
+    monkeypatch.setattr("engram.commands.context._semantic_signals", fake_signals)
     runner = CliRunner()
     out = _invoke(
         runner,
@@ -397,3 +398,45 @@ def test_context_pack_vector_scores_reach_the_gate(
     assert any("k8s" in id_ for id_ in included_ids)
     # BM25 recalled nothing, so nothing else ranked.
     assert all("k8s" in id_ for id_ in included_ids)
+
+
+def test_context_pack_reranker_reaches_the_gate(
+    populated_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stage 5.5 wiring: the reranker from the semantic signals decides the
+    top of the ranked pack — whichever doc it prefers lands first."""
+
+    def signals_for(preferred_fragment: str) -> object:
+        class _Prefer:
+            def rerank(self, query: str, docs: list[str]) -> list[float]:
+                return [1.0 if preferred_fragment in d else 0.0 for d in docs]
+
+        def fake_signals(task: str, assets: object) -> object:
+            scores = {a.id: 1.0 for a in assets}  # type: ignore[attr-defined]
+            return (scores, _Prefer(), 20)
+
+        return fake_signals
+
+    runner = CliRunner()
+
+    def top_id(fragment: str) -> str:
+        monkeypatch.setattr(
+            "engram.commands.context._semantic_signals", signals_for(fragment)
+        )
+        out = _invoke(
+            runner,
+            "--dir",
+            str(populated_project),
+            "context",
+            "pack",
+            "--task",
+            "zzz qqq xxx",
+            "--format",
+            "json",
+            "--no-continuation",
+        )
+        return json.loads(out)["included"][0]["id"]
+
+    # The reranker's preference flips the winner — proof the gate consumed it.
+    assert "k8s" in top_id("k8s")
+    assert "kernel" in top_id("kernel mm/")

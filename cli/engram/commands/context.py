@@ -38,6 +38,7 @@ from engram.relevance.gate import (
     RelevanceResult,
     run_relevance_gate,
 )
+from engram.relevance.semantic.base import Reranker
 
 __all__ = ["context_cmd"]
 
@@ -79,18 +80,25 @@ def _load_assets(project_root: Path) -> list[Asset]:
     return assets
 
 
-def _semantic_scores(task: str, assets: Sequence[Asset]) -> Mapping[str, float]:
-    """Stage-3 vector channel: per-asset cosine similarities, or ``{}``.
+def _semantic_signals(
+    task: str, assets: Sequence[Asset]
+) -> tuple[Mapping[str, float], Reranker | None, int]:
+    """Stage-3 + Stage-5.5 semantic signals: ``(vector_scores, reranker, top_k)``.
 
     The CLI is one-shot, so a fresh scorer per invocation IS build-once;
     long-running callers (MCP / web) hold the process scorer instead.
-    ``backend = none`` (the default) returns ``{}`` without touching any
-    ML dependency.
+    ``backend = none`` (the default) returns ``({}, None, top_k)`` without
+    touching any ML dependency.
     """
     # Local import — the default BM25 path must not pay semantic imports.
     from engram.relevance.semantic.scoring import SemanticScorer, load_semantic_config
 
-    return SemanticScorer(load_semantic_config()).vector_scores(task, assets)
+    scorer = SemanticScorer(load_semantic_config())
+    return (
+        scorer.vector_scores(task, assets),
+        scorer.reranker(),
+        scorer.rerank_top_k,
+    )
 
 
 def _render_prompt(result: RelevanceResult, task: str) -> str:
@@ -280,11 +288,11 @@ def pack_cmd(
 
             sessions = tuple(load_session_continuations(project_root=root))
 
-    # Stage 3 vector channel. A misconfigured backend (missing engram[ml]
-    # extra, bad config value) is the user's to fix — surface it as a clean
-    # CLI error instead of silently running lexical-only.
+    # Stage 3 vector channel + Stage 5.5 reranker. A misconfigured backend
+    # (missing engram[ml] extra, bad config value) is the user's to fix —
+    # surface it as a clean CLI error instead of silently running lexical-only.
     try:
-        vector_scores = _semantic_scores(task, assets)
+        vector_scores, reranker, rerank_top_k = _semantic_signals(task, assets)
     except (ImportError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
 
@@ -296,6 +304,8 @@ def pack_cmd(
         task_hash=effective_task_hash,
         sessions=sessions,
         vector_scores=vector_scores,
+        reranker=reranker,
+        rerank_top_k=rerank_top_k,
     )
     result = run_relevance_gate(req)
 

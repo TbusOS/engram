@@ -186,6 +186,13 @@ def test_context_preview_consults_semantic_channel(
             calls.append(query)
             return {}
 
+        def reranker(self) -> None:
+            return None
+
+        @property
+        def rerank_top_k(self) -> int:
+            return 20
+
     monkeypatch.setattr("engram.web.pages._semantic_degraded", False)
     monkeypatch.setattr(
         "engram.relevance.semantic.scoring.get_process_scorer",
@@ -194,6 +201,58 @@ def test_context_preview_consults_semantic_channel(
     resp = route("/context", {"task": "confirm before pushing", "budget": "4000"}, project)
     assert resp.status == 200
     assert calls == ["confirm before pushing"]
+
+
+def test_context_preview_consults_reranker(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stage 5.5 wiring: the preview passes the scorer's reranker to the gate,
+    so the cross-encoder sees the BM25-recalled bodies."""
+    runner = CliRunner()
+    for name, body in (
+        ("deploy runbook", "How we deploy services safely."),
+        ("deploy checklist", "Steps to deploy the web app."),
+    ):
+        assert (
+            runner.invoke(
+                cli,
+                [
+                    "--dir", str(project), "memory", "add",
+                    "--type", "project", "--name", name,
+                    "--description", name, "--body", body,
+                ],
+            ).exit_code
+            == 0
+        )
+
+    rerank_calls: list[tuple[str, list[str]]] = []
+
+    class StubScorer:
+        def vector_scores(self, query: str, assets: object) -> dict[str, float]:
+            return {}
+
+        def reranker(self) -> object:
+            class _Recorder:
+                def rerank(self, query: str, docs: list[str]) -> list[float]:
+                    rerank_calls.append((query, list(docs)))
+                    return [0.0] * len(docs)
+
+            return _Recorder()
+
+        @property
+        def rerank_top_k(self) -> int:
+            return 20
+
+    monkeypatch.setattr("engram.web.pages._semantic_degraded", False)
+    monkeypatch.setattr(
+        "engram.relevance.semantic.scoring.get_process_scorer",
+        lambda: StubScorer(),
+    )
+    resp = route("/context", {"task": "deploy", "budget": "4000"}, project)
+    assert resp.status == 200
+    assert len(rerank_calls) == 1
+    assert rerank_calls[0][0] == "deploy"
+    assert len(rerank_calls[0][1]) == 2  # both recalled bodies reached the model
 
 
 def test_context_preview_survives_semantic_failure_and_degrades_once(

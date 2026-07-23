@@ -20,6 +20,10 @@ on:
           - jinaai/jina-embeddings-v2-base-zh
           - intfloat/multilingual-e5-large
           - BAAI/bge-small-en-v1.5
+      rerank_model:
+        description: fastembed cross-encoder id (Stage 5.5)
+        type: string
+        default: BAAI/bge-reranker-base
   push:
     branches: [main]
     paths:
@@ -29,9 +33,10 @@ on:
       - ".github/workflows/benchmark.yml"
 
 env:
-  # Push-triggered runs use the selected default; dispatch overrides it to
+  # Push-triggered runs use the selected defaults; dispatch overrides them to
   # measure another candidate (candidate runs skip the floor gate below).
   EMBED_MODEL: ${{ inputs.embed_model || 'jinaai/jina-embeddings-v2-base-zh' }}
+  RERANK_MODEL: ${{ inputs.rerank_model || 'BAAI/bge-reranker-base' }}
 
 jobs:
   semantic:
@@ -48,7 +53,10 @@ jobs:
           path: |
             ~/.cache/huggingface
             /tmp/fastembed_cache
-          key: fastembed-${{ env.EMBED_MODEL }}
+          key: fastembed-${{ env.EMBED_MODEL }}-${{ env.RERANK_MODEL }}
+          restore-keys: |
+            fastembed-${{ env.EMBED_MODEL }}-
+            fastembed-${{ env.EMBED_MODEL }}
       - name: Install (dev + ml extras)
         run: pip install -e "./cli[dev,ml]"
       - name: BM25 floor (deterministic reference)
@@ -78,18 +86,65 @@ jobs:
             cat /tmp/semantic_relevance.json /tmp/semantic_calibration.json
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: BM25 + rerank (backend=none --rerank, isolates the rerank lift)
+        run: |
+          python -m engram.benchmark --store benchmarks/retrieval/store \
+            --goldset benchmarks/retrieval/goldset.jsonl \
+            --backend none --rerank --rerank-model "$RERANK_MODEL" --json \
+            > /tmp/rerank_only_relevance.json
+          python -m engram.benchmark --store benchmarks/retrieval/store \
+            --goldset benchmarks/retrieval/goldset_calibration.jsonl \
+            --backend none --rerank --rerank-model "$RERANK_MODEL" --json \
+            > /tmp/rerank_only_calibration.json
+          {
+            echo "## BM25 + rerank (backend=none --rerank, ${RERANK_MODEL})"
+            echo '```json'
+            cat /tmp/rerank_only_relevance.json /tmp/rerank_only_calibration.json
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Fused + rerank (backend=local --rerank, the full stack)
+        run: |
+          python -m engram.benchmark --store benchmarks/retrieval/store \
+            --goldset benchmarks/retrieval/goldset.jsonl \
+            --backend local --embed-model "$EMBED_MODEL" \
+            --rerank --rerank-model "$RERANK_MODEL" --json \
+            > /tmp/rerank_relevance.json
+          python -m engram.benchmark --store benchmarks/retrieval/store \
+            --goldset benchmarks/retrieval/goldset_calibration.jsonl \
+            --backend local --embed-model "$EMBED_MODEL" \
+            --rerank --rerank-model "$RERANK_MODEL" --json \
+            > /tmp/rerank_calibration.json
+          {
+            echo "## Fused + rerank (backend=local --rerank, ${EMBED_MODEL} + ${RERANK_MODEL})"
+            echo '```json'
+            cat /tmp/rerank_relevance.json /tmp/rerank_calibration.json
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Semantic floor gate (selected model only)
         if: env.EMBED_MODEL == 'jinaai/jina-embeddings-v2-base-zh'
         run: |
           python - << 'EOF'
-          import json, sys
+          import json, os, sys
 
           floors = json.load(open("benchmarks/floor_semantic.json"))
+          # Gate every floor section present in the file. Rerank sections are
+          # additionally conditional on the selected rerank model, so candidate
+          # rerank fly-offs (workflow_dispatch) never trip the selected floor.
+          sections = (
+              ("relevance", "/tmp/semantic_relevance.json", None),
+              ("calibration", "/tmp/semantic_calibration.json", None),
+              ("relevance_rerank", "/tmp/rerank_relevance.json", "rerank_model"),
+              ("calibration_rerank", "/tmp/rerank_calibration.json", "rerank_model"),
+          )
           failed = False
-          for name, path in (
-              ("relevance", "/tmp/semantic_relevance.json"),
-              ("calibration", "/tmp/semantic_calibration.json"),
-          ):
+          for name, path, model_key in sections:
+              if name not in floors:
+                  continue  # floor not frozen yet — measured, not gated
+              if model_key is not None:
+                  selected = floors.get(model_key)
+                  if selected != os.environ.get("RERANK_MODEL"):
+                      print(f"{name}: skipped (candidate rerank model, no floor)")
+                      continue
               got = json.load(open(path))
               for metric, floor in floors[name].items():
                   value = got[metric]

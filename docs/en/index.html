@@ -42,8 +42,8 @@
      B. ANNOUNCEMENT BANNER
 ════════════════════════════════════════════ -->
 <div style="background:var(--anth-bg-subtle); padding:var(--space-3) var(--space-5); display:flex; align-items:center; gap:var(--space-4); justify-content:center; font-size:14px; font-family:var(--font-heading);">
-  <span class="anth-badge" style="background:var(--anth-orange); color:#ffffff;">v0.2 · Semantic Retrieval</span>
-  <span>Semantic retrieval is wired end-to-end: an optional embeddings channel (<code>[relevance.semantic]</code> config, <code>pip install engram[ml]</code>, zero new required deps) now feeds <code>engram context pack</code>, the MCP server, and the web Context Preview — BM25 and vector ranks fused by RRF inside the Relevance Gate, with graceful BM25 fallback everywhere. Model selected by a measured three-candidate fly-off on CI: <code>jina-embeddings-v2-base-zh</code> (Apache-2.0, zh+en, 8192-token context) — recall@10 0.80 → 1.00, nDCG@10 0.70 → 0.83 over BM25 on the committed gold-set, floors frozen and gated in CI. GitHub Actions now checks every push: pytest ratchet + ruff + mypy strict on Python 3.10/3.12/3.14, plus the real-model benchmark job. 1333 tests.</span>
+  <span class="anth-badge" style="background:var(--anth-orange); color:#ffffff;">v0.2 · Cross-Encoder Rerank</span>
+  <span>Stage 5.5 cross-encoder rerank (T-151r) is live: after RRF fusion, the top-20 candidates are reordered by <code>bge-reranker-base</code> before the budget pack, with graceful fallback to the fused order on any failure and a <code>rerank_enabled</code> opt-out. Measured on the committed gold-set (same harness as the model fly-off): full stack recall@5 0.90 → <strong>1.00</strong>, MRR@10 0.78 → <strong>0.95</strong>, nDCG@10 0.83 → <strong>0.96</strong> — 9 of 10 queries now rank the right memory first; scope/temporal calibration unchanged. Floors frozen and gated in CI. Wired into <code>engram context pack</code>, the MCP server, and the web Context Preview; dual code + security review. 1343 tests, ruff + mypy strict green.</span>
   <a class="anth-link" href="https://github.com/TbusOS/engram/discussions">Join the discussion</a>
 </div>
 

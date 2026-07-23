@@ -41,9 +41,9 @@ import tomli
 
 from engram.core.paths import user_root
 from engram.relevance.gate import Asset
-from engram.relevance.semantic.base import Embedder
+from engram.relevance.semantic.base import Embedder, Reranker
 from engram.relevance.semantic.config import SemanticConfig, parse_semantic_config
-from engram.relevance.semantic.factory import build_embedder
+from engram.relevance.semantic.factory import build_embedder, build_reranker
 
 __all__ = [
     "SemanticScorer",
@@ -55,11 +55,17 @@ __all__ = [
 _LOG = logging.getLogger("engram.relevance.semantic")
 
 EmbedderFactory = Callable[[SemanticConfig], Embedder | None]
+RerankerFactory = Callable[[SemanticConfig], Reranker | None]
 
 # Embedding models truncate around 512 tokens anyway; capping the query text
 # bounds the tokenizer's work when an adversarially long task string arrives
 # over the MCP/web surfaces. Asset bodies are trusted local content.
 QUERY_EMBED_MAX_CHARS = 8192
+# Per-doc cap for the cross-encoder: the tokenizer does O(len) work on the
+# full string before its ~512-token truncation, and rerank has no content
+# cache (every query re-tokenizes each body) — so an oversized body must not
+# buy per-query CPU on the long-running servers (security review M1).
+DOC_RERANK_MAX_CHARS = 8192
 
 
 def load_semantic_config(*, config_path: Path | None = None) -> SemanticConfig:
@@ -90,6 +96,43 @@ def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
     return dot / norm if norm > 0.0 else 0.0
 
 
+class _GuardedReranker:
+    """Boundary guard around the built reranker, handed to the gate.
+
+    Caps the query (adversarially long task strings arrive over the MCP /
+    web surfaces; the cross-encoder truncates around 512 tokens anyway) and
+    logs the *first* inference crash before re-raising — the gate catches
+    the exception and silently falls back to the Stage-5 order, so this log
+    line is the only place that says why. Inference is serialized: one ONNX
+    session shared by threaded callers (web), one query at a time.
+    """
+
+    def __init__(self, inner: Reranker) -> None:
+        self._inner = inner
+        self._logged_failure = False
+        self._lock = threading.Lock()
+
+    def rerank(self, query: str, docs: list[str]) -> list[float]:
+        with self._lock:
+            try:
+                return self._inner.rerank(
+                    query[:QUERY_EMBED_MAX_CHARS],
+                    [d[:DOC_RERANK_MAX_CHARS] for d in docs],
+                )
+            except Exception:
+                if not self._logged_failure:
+                    # NOTE for the remote backend (design §5 step 5): provider
+                    # clients must never put API keys / Authorization headers
+                    # into exception messages — exc_info lands in logs.
+                    _LOG.warning(
+                        "semantic rerank failed; keeping the pre-rerank order "
+                        "for this query",
+                        exc_info=True,
+                    )
+                    self._logged_failure = True
+                raise
+
+
 class SemanticScorer:
     """Produce per-asset cosine similarities for the gate's ``vector_scores``.
 
@@ -105,12 +148,16 @@ class SemanticScorer:
         config: SemanticConfig,
         *,
         embedder_factory: EmbedderFactory = build_embedder,
+        reranker_factory: RerankerFactory = build_reranker,
     ) -> None:
         self._config = config
         self._factory = embedder_factory
+        self._reranker_factory = reranker_factory
         self._embedder: Embedder | None = None
         self._build_failed = False
         self._logged_embed_failure = False
+        self._reranker: _GuardedReranker | None = None
+        self._reranker_build_failed = False
         # asset id -> (body fingerprint, embedding vector)
         self._cache: dict[str, tuple[str, list[float]]] = {}
         # The web server is threaded (ThreadingHTTPServer) and shares the
@@ -144,6 +191,47 @@ class SemanticScorer:
                     )
                     self._logged_embed_failure = True
                 return {}
+
+    @property
+    def rerank_top_k(self) -> int:
+        """``RelevanceRequest.rerank_top_k`` for this scorer's config."""
+        return self._config.rerank_top_k
+
+    def reranker(self) -> Reranker | None:
+        """The configured cross-encoder for ``RelevanceRequest.reranker``.
+
+        Built once per scorer (same discipline as the embedder: a local
+        model load is hundreds of MB) and wrapped in the boundary guard.
+        ``None`` when the backend is off, ``rerank_enabled = false``, or the
+        build crashed — the gate then keeps the Stage-5 order. An
+        ``ImportError`` (the ``engram[ml]`` extra missing) propagates: that
+        is an actionable config problem.
+        """
+        if self._config.backend == "none" or not self._config.rerank_enabled:
+            return None
+        with self._lock:
+            if self._reranker_build_failed:
+                return None
+            if self._reranker is None:
+                try:
+                    inner = self._reranker_factory(self._config)
+                except ImportError:
+                    raise
+                except Exception:
+                    self._reranker_build_failed = True
+                    # NOTE for the remote backend (design §5 step 5): build
+                    # errors must not echo API keys — exc_info lands in logs.
+                    _LOG.warning(
+                        "semantic reranker failed to initialize; "
+                        "retrieval continues without rerank",
+                        exc_info=True,
+                    )
+                    return None
+                if inner is None:
+                    self._reranker_build_failed = True
+                    return None
+                self._reranker = _GuardedReranker(inner)
+            return self._reranker
 
     def _get_embedder(self) -> Embedder | None:
         """Build the embedder once; a non-ImportError build crash degrades permanently."""

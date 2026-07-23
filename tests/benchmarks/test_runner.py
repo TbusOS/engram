@@ -38,3 +38,36 @@ def test_default_path_is_unchanged_without_fn() -> None:
     assert ranked_ids(assets, "zzz qqq xxx") == ranked_ids(
         assets, "zzz qqq xxx", vector_scores_fn=None
     )
+
+
+def test_reranker_reorders_the_ranked_tail() -> None:
+    """A reranker carried through the runner changes the ranked order —
+    the benchmark job measures rerank through the same path production uses."""
+    assets = load_assets(_STORE)
+    mandatory_ids = {a.id for a in assets if a.enforcement == "mandatory"}
+    query = "release deployment rollback"
+
+    plain_tail = [
+        i for i in ranked_ids(assets, query) if i not in mandatory_ids
+    ]
+    assert len(plain_tail) >= 2, "query must BM25-recall at least two docs"
+    promoted = plain_tail[-1]
+    body_of = {a.id: a.body for a in assets}
+
+    class _PromoteLast:
+        def rerank(self, q: str, docs: list[str]) -> list[float]:
+            return [1.0 if d == body_of[promoted] else 0.0 for d in docs]
+
+    reranked_tail = [
+        i
+        for i in ranked_ids(assets, query, reranker=_PromoteLast())
+        if i not in mandatory_ids
+    ]
+    assert reranked_tail[0] == promoted
+    assert sorted(reranked_tail) == sorted(plain_tail)  # same recall set
+
+
+def test_reranker_none_is_the_default_path() -> None:
+    assets = load_assets(_STORE)
+    query = "release deployment rollback"
+    assert ranked_ids(assets, query) == ranked_ids(assets, query, reranker=None)

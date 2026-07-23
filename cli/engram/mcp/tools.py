@@ -169,16 +169,17 @@ def _handle_context_pack(
             )
         )
 
-    # Stage 3 vector channel. The MCP server is long-running, so the process
-    # scorer gives build-once model reuse across tool calls. A misconfigured
-    # backend surfaces as a tool error (ValueError) — the server stays up.
+    # Stage 3 vector channel + Stage 5.5 reranker. The MCP server is
+    # long-running, so the process scorer gives build-once model reuse across
+    # tool calls. A misconfigured backend surfaces as a tool error
+    # (ValueError) — the server stays up.
     # Local import: the default BM25 path must not pay semantic imports.
     from engram.relevance.semantic import scoring as semantic_scoring
 
     try:
-        vector_scores = semantic_scoring.get_process_scorer().vector_scores(
-            task, assets
-        )
+        scorer = semantic_scoring.get_process_scorer()
+        vector_scores = scorer.vector_scores(task, assets)
+        reranker = scorer.reranker()
     except ImportError as exc:
         raise ValueError(str(exc)) from exc
 
@@ -189,6 +190,8 @@ def _handle_context_pack(
             budget_tokens=budget,
             now=date.today(),
             vector_scores=vector_scores,
+            reranker=reranker,
+            rerank_top_k=scorer.rerank_top_k,
         )
     )
     return {
