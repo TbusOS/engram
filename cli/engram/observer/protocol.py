@@ -211,8 +211,12 @@ def _trim_to_size(raw: dict[str, Any]) -> dict[str, Any]:
                 raw["truncated"] = True
                 return raw
 
-    # Last resort: keep only the core identifying fields.
-    pruned = {k: raw[k] for k in ("event", "tool", "files", "exit_code", "outcome") if k in raw}
+    # Last resort: keep only the core identifying fields. Annotated dict[str,
+    # Any]: newer mypy otherwise narrows the key type to the literal union
+    # from the comprehension and rejects the "truncated" write below.
+    pruned: dict[str, Any] = {
+        k: raw[k] for k in ("event", "tool", "files", "exit_code", "outcome") if k in raw
+    }
     pruned["truncated"] = True
     return pruned
 
