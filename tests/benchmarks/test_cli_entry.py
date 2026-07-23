@@ -119,6 +119,16 @@ def test_json_payload_reports_rerank_state(
     assert payload["rerank_model"] is None
 
 
+def test_benchmark_scorer_config_is_hermetic() -> None:
+    """The harness must not read or write the user's persistent embedding
+    cache — measurements come from the model, not whatever a previous run
+    left in ~/.engram/cache."""
+    from engram.benchmark.__main__ import _scorer_config
+
+    cfg = _scorer_config("local", None)
+    assert cfg.embed_cache_enabled is False
+
+
 def test_local_backend_without_fastembed_fails_actionably(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

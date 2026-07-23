@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from engram.relevance.semantic.cache import DEFAULT_MAX_ENTRIES
+
 VALID_BACKENDS = ("none", "local", "remote")
 RERANK_TOP_K_MAX = 200
 
@@ -33,6 +35,11 @@ class SemanticConfig:
     # afford the second download/inference sets rerank_enabled = false.
     rerank_enabled: bool = True
     rerank_top_k: int = 20
+    # Persistent embedding cache (~/.engram/cache/embeddings.db): the CLI is
+    # one-shot, so without it every invocation re-embeds the whole corpus.
+    # Content-addressed by (embed_model, sha256(body)); LRU-capped.
+    embed_cache_enabled: bool = True
+    embed_cache_max_entries: int = DEFAULT_MAX_ENTRIES
     # remote backend (§5 step 5):
     embed_endpoint: str | None = None
     embed_api_model: str | None = None
@@ -68,6 +75,12 @@ def parse_semantic_config(raw: dict[str, Any] | None) -> SemanticConfig:
             f"got {top_k}"
         )
 
+    cache_max = int(raw.get("embed_cache_max_entries", DEFAULT_MAX_ENTRIES))
+    if cache_max <= 0:
+        raise ValueError(
+            f"[relevance.semantic] embed_cache_max_entries must be > 0, got {cache_max}"
+        )
+
     return SemanticConfig(
         backend=backend,
         embed_model=str(
@@ -77,6 +90,8 @@ def parse_semantic_config(raw: dict[str, Any] | None) -> SemanticConfig:
         model_revision=_opt_str(raw, "model_revision"),
         rerank_enabled=bool(raw.get("rerank_enabled", True)),
         rerank_top_k=top_k,
+        embed_cache_enabled=bool(raw.get("embed_cache_enabled", True)),
+        embed_cache_max_entries=cache_max,
         embed_endpoint=_opt_str(raw, "embed_endpoint"),
         embed_api_model=_opt_str(raw, "embed_api_model"),
         embed_api_key=_opt_str(raw, "embed_api_key"),

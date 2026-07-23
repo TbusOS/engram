@@ -26,6 +26,22 @@ from engram.relevance.semantic.scoring import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _isolated_home(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every test in this file gets a throwaway HOME.
+
+    The scorer's persistent embedding cache defaults ON and lives under
+    ``~/.engram/cache`` — without isolation, a stub-embedder test would
+    write junk vectors into the developer's real cache and a later test
+    would read them back (observed: the L2 served a cached body, so the
+    embedder-mismatch test never reached its mismatch). Tests that care
+    about HOME set their own inside the test body, which overrides this.
+    """
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
+
+
 def _asset(asset_id: str, body: str) -> Asset:
     return Asset(
         id=asset_id,
@@ -342,6 +358,131 @@ def test_overlong_query_is_capped_before_embedding() -> None:
     )
     scorer.vector_scores("alpha " * 10_000, [_asset("local/a", "alpha")])
     assert len(embedder.calls[0][0]) == QUERY_EMBED_MAX_CHARS
+
+
+# ------------------------------------------------------------------
+# Persistent embedding cache (L2) integration
+# ------------------------------------------------------------------
+
+
+def test_persistent_cache_avoids_reembedding_across_scorers(tmp_path: Path) -> None:
+    """A second scorer (fresh process, empty L1) sharing the cache path
+    embeds only the query — the body vector comes from the L2 cache."""
+    from engram.relevance.semantic.cache import EmbeddingCache
+
+    cache = EmbeddingCache(tmp_path / "embeddings.db")
+    assets = [_asset("local/a", "alpha alpha")]
+
+    first_embedder = VocabEmbedder()
+    first = SemanticScorer(
+        SemanticConfig(backend="local"),
+        embedder_factory=lambda cfg: first_embedder,
+        embedding_cache=cache,
+    )
+    first.vector_scores("alpha", assets)
+    assert ["alpha", "alpha alpha"] in first_embedder.calls  # query + body
+
+    second_embedder = VocabEmbedder()
+    second = SemanticScorer(
+        SemanticConfig(backend="local"),
+        embedder_factory=lambda cfg: second_embedder,
+        embedding_cache=cache,
+    )
+    scores = second.vector_scores("alpha", assets)
+    assert scores["local/a"] == pytest.approx(1.0)
+    assert second_embedder.calls == [["alpha"]]  # query only — body was cached
+
+
+def test_persistent_cache_partitioned_by_model(tmp_path: Path) -> None:
+    """Switching embed_model must not serve the old model's vectors: the
+    cache key includes the model, so a different model re-embeds."""
+    from engram.relevance.semantic.cache import EmbeddingCache
+
+    cache = EmbeddingCache(tmp_path / "embeddings.db")
+    assets = [_asset("local/a", "alpha")]
+    SemanticScorer(
+        SemanticConfig(backend="local", embed_model="model-a"),
+        embedder_factory=lambda cfg: VocabEmbedder(),
+        embedding_cache=cache,
+    ).vector_scores("alpha", assets)
+
+    other = VocabEmbedder()
+    SemanticScorer(
+        SemanticConfig(backend="local", embed_model="model-b"),
+        embedder_factory=lambda cfg: other,
+        embedding_cache=cache,
+    ).vector_scores("alpha", assets)
+    assert other.calls == [["alpha", "alpha"]]  # body re-embedded under model-b
+
+
+def test_cache_disabled_by_config_creates_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    scorer = SemanticScorer(
+        SemanticConfig(backend="local", embed_cache_enabled=False),
+        embedder_factory=lambda cfg: VocabEmbedder(),
+    )
+    scorer.vector_scores("alpha", [_asset("local/a", "alpha")])
+    assert not (tmp_path / ".engram" / "cache" / "embeddings.db").exists()
+
+
+def test_cache_enabled_by_default_writes_under_user_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    scorer = SemanticScorer(
+        SemanticConfig(backend="local"),
+        embedder_factory=lambda cfg: VocabEmbedder(),
+    )
+    scorer.vector_scores("alpha", [_asset("local/a", "alpha")])
+    assert (tmp_path / ".engram" / "cache" / "embeddings.db").exists()
+
+
+def test_l2_dim_mismatch_reembeds_instead_of_crashing(tmp_path: Path) -> None:
+    """A model upgrade can change the output dimensionality while the L2
+    still holds old-dim vectors under the same (model, fingerprint) key.
+    Those stale hits must be re-embedded — not fed into a strict-zip cosine
+    that would throw and silently park retrieval on BM25 forever."""
+    import hashlib
+
+    from engram.relevance.semantic.cache import EmbeddingCache
+
+    cache = EmbeddingCache(tmp_path / "embeddings.db")
+    body = "alpha alpha"
+    fp = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    cfg = SemanticConfig(backend="local")
+    # Stale entry: 5 dims, while VocabEmbedder emits 3.
+    cache.put_many(cfg.embed_model, {fp: [0.1, 0.2, 0.3, 0.4, 0.5]})
+
+    scorer = SemanticScorer(
+        cfg, embedder_factory=lambda c: VocabEmbedder(), embedding_cache=cache
+    )
+    scores = scorer.vector_scores("alpha", [_asset("local/a", body)])
+    assert scores["local/a"] == pytest.approx(1.0)  # re-embedded, not crashed
+    # The corrected vector replaced the stale one in the L2.
+    assert len(cache.get_many(cfg.embed_model, [fp])[fp]) == 3
+
+
+def test_broken_cache_never_kills_the_semantic_signal(tmp_path: Path) -> None:
+    """A cache that raises (contract violation — EmbeddingCache degrades
+    internally, but the scorer must not bet on that) costs only the cache:
+    scores still come back from the embedder."""
+
+    class ExplodingCache:
+        def get_many(self, model: str, fps: object, **kw: object) -> dict[str, list[float]]:
+            raise RuntimeError("cache blew up")
+
+        def put_many(self, model: str, vectors: object, **kw: object) -> None:
+            raise RuntimeError("cache blew up")
+
+    scorer = SemanticScorer(
+        SemanticConfig(backend="local"),
+        embedder_factory=lambda cfg: VocabEmbedder(),
+        embedding_cache=ExplodingCache(),  # type: ignore[arg-type]
+    )
+    scores = scorer.vector_scores("alpha", [_asset("local/a", "alpha alpha")])
+    assert scores["local/a"] == pytest.approx(1.0)
 
 
 # ------------------------------------------------------------------

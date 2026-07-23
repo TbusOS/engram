@@ -43,7 +43,7 @@
 ════════════════════════════════════════════ -->
 <div style="background:var(--anth-bg-subtle); padding:var(--space-3) var(--space-5); display:flex; align-items:center; gap:var(--space-4); justify-content:center; font-size:14px; font-family:var(--font-heading);">
   <span class="anth-badge" style="background:var(--anth-orange); color:#ffffff;">v0.2 · 交叉编码重排</span>
-  <span>Stage 5.5 交叉编码器重排(T-151r)上线:RRF 融合后,top-20 候选在预算打包前由 <code>bge-reranker-base</code> 重排,任何失败平滑回退融合顺序,并有 <code>rerank_enabled</code> 关闭开关。在提交的 gold-set 上实测(与模型选型同一 harness):全栈 recall@5 0.90 → <strong>1.00</strong>,MRR@10 0.78 → <strong>0.95</strong>,nDCG@10 0.83 → <strong>0.96</strong> —— 10 条查询里 9 条把正确记忆排在第 1;scope/时间校准无回退。正式下限已冻结并由 CI 把关。已接入 <code>engram context pack</code>、MCP server 和 Web Context Preview;经代码 + 安全双重评审。1343 单测,ruff + mypy strict 全绿。</span>
+  <span>Stage 5.5 交叉编码器重排(T-151r)上线:RRF 融合后,top-20 候选在预算打包前由 <code>bge-reranker-base</code> 重排,任何失败平滑回退融合顺序,并有 <code>rerank_enabled</code> 关闭开关。在提交的 gold-set 上实测(与模型选型同一 harness):全栈 recall@5 0.90 → <strong>1.00</strong>,MRR@10 0.78 → <strong>0.95</strong>,nDCG@10 0.83 → <strong>0.96</strong> —— 10 条查询里 9 条把正确记忆排在第 1;scope/时间校准无回退。正式下限已冻结并由 CI 把关。已接入 <code>engram context pack</code>、MCP server 和 Web Context Preview;经代码 + 安全双重评审。另新增持久 embedding 缓存(<code>~/.engram/cache/embeddings.db</code>,内容寻址,LRU,全程可降级),一次性 CLI 调用只重嵌改过的 body。1363 单测,ruff + mypy strict 全绿。</span>
   <a class="anth-link" href="https://github.com/TbusOS/engram/discussions">加入讨论区</a>
 </div>
 

@@ -35,6 +35,7 @@ import logging
 import math
 import threading
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 from pathlib import Path
 
 import tomli
@@ -42,6 +43,7 @@ import tomli
 from engram.core.paths import user_root
 from engram.relevance.gate import Asset
 from engram.relevance.semantic.base import Embedder, Reranker
+from engram.relevance.semantic.cache import EmbeddingCache
 from engram.relevance.semantic.config import SemanticConfig, parse_semantic_config
 from engram.relevance.semantic.factory import build_embedder, build_reranker
 
@@ -149,6 +151,7 @@ class SemanticScorer:
         *,
         embedder_factory: EmbedderFactory = build_embedder,
         reranker_factory: RerankerFactory = build_reranker,
+        embedding_cache: EmbeddingCache | None = None,
     ) -> None:
         self._config = config
         self._factory = embedder_factory
@@ -158,6 +161,10 @@ class SemanticScorer:
         self._logged_embed_failure = False
         self._reranker: _GuardedReranker | None = None
         self._reranker_build_failed = False
+        # Persistent L2 (test seam: an injected cache wins; otherwise built
+        # lazily from config — ~/.engram/cache/embeddings.db when enabled).
+        self._l2 = embedding_cache
+        self._l2_resolved = embedding_cache is not None
         # asset id -> (body fingerprint, embedding vector)
         self._cache: dict[str, tuple[str, list[float]]] = {}
         # The web server is threaded (ThreadingHTTPServer) and shares the
@@ -253,16 +260,52 @@ class SemanticScorer:
                 return None
         return self._embedder
 
+    def _get_l2(self) -> EmbeddingCache | None:
+        if not self._l2_resolved:
+            self._l2_resolved = True
+            if self._config.embed_cache_enabled:
+                self._l2 = EmbeddingCache(
+                    user_root() / "cache" / "embeddings.db",
+                    max_entries=self._config.embed_cache_max_entries,
+                )
+        return self._l2
+
     def _embed_corpus(
         self, embedder: Embedder, query: str, assets: Sequence[Asset]
     ) -> tuple[list[float], dict[str, list[float]]]:
-        """Embed the query + any asset bodies not already cached."""
+        """Embed the query + any asset bodies not already cached.
+
+        Two cache layers, both keyed by content: the in-memory L1 (asset id
+        -> fingerprint + vector, pruned to the live corpus) and the
+        persistent L2 (model + fingerprint -> vector, shared across
+        processes). Only bodies missing from both reach the model; the
+        query is always embedded fresh. The L2 is guarded — EmbeddingCache
+        degrades internally, but the scorer must not bet the semantic
+        signal on that contract holding.
+        """
         pending: list[tuple[str, str, str]] = []  # (id, fingerprint, body)
         for a in assets:
             fp = _fingerprint(a.body)
             cached = self._cache.get(a.id)
             if cached is None or cached[0] != fp:
                 pending.append((a.id, fp, a.body))
+
+        l2 = self._get_l2() if pending else None
+        from_l2: dict[str, tuple[str, list[float]]] = {}
+        if l2 is not None:
+            try:
+                found = l2.get_many(
+                    self._config.embed_model, [fp for _, fp, _ in pending]
+                )
+            except Exception:
+                found = {}
+            still_pending = []
+            for asset_id, fp, body in pending:
+                if fp in found:
+                    from_l2[asset_id] = (fp, found[fp])
+                else:
+                    still_pending.append((asset_id, fp, body))
+            pending = still_pending
 
         texts = [query] + [body for _, _, body in pending]
         embedded = embedder.embed(texts)
@@ -272,17 +315,60 @@ class SemanticScorer:
             )
         query_vec = embedded[0]
 
+        # A model upgrade can change the output dimensionality while the L2
+        # still holds old-dim vectors under the same (model, fingerprint)
+        # key. Re-embed those instead of feeding them to a strict-zip cosine
+        # that would raise and park retrieval on BM25 until the cache is
+        # cleared by hand.
+        stale_l2 = {
+            asset_id: fp
+            for asset_id, (fp, vec) in from_l2.items()
+            if len(vec) != len(query_vec)
+        }
+        if stale_l2:
+            bodies_by_id = {a.id: a.body for a in assets}
+            revecs = embedder.embed([bodies_by_id[i] for i in stale_l2])
+            if len(revecs) != len(stale_l2):
+                raise ValueError(
+                    f"embedder returned {len(revecs)} vectors "
+                    f"for {len(stale_l2)} texts"
+                )
+            corrected = {
+                asset_id: (fp, vec)
+                for (asset_id, fp), vec in zip(stale_l2.items(), revecs, strict=True)
+            }
+            from_l2 = {**from_l2, **corrected}
+            if l2 is not None:
+                with suppress(Exception):
+                    l2.put_many(
+                        self._config.embed_model,
+                        {fp: vec for fp, vec in corrected.values()},
+                    )
+
         fresh = {
             asset_id: (fp, vec)
             for (asset_id, fp, _), vec in zip(pending, embedded[1:], strict=True)
         }
+        if fresh and l2 is not None:
+            # A broken cache costs the cache, never the signal.
+            with suppress(Exception):
+                l2.put_many(
+                    self._config.embed_model,
+                    {fp: vec for fp, vec in fresh.values()},
+                )
+
+        new_entries = {**from_l2, **fresh}
         live_ids = {a.id for a in assets}
         # Rebuilt (not mutated in place) so removed assets drop out and the
         # cache stays bounded by the live corpus.
         self._cache = {
-            asset_id: fresh[asset_id] if asset_id in fresh else self._cache[asset_id]
+            asset_id: (
+                new_entries[asset_id]
+                if asset_id in new_entries
+                else self._cache[asset_id]
+            )
             for asset_id in live_ids
-            if asset_id in fresh or asset_id in self._cache
+            if asset_id in new_entries or asset_id in self._cache
         }
         return query_vec, {asset_id: vec for asset_id, (_, vec) in self._cache.items()}
 

@@ -20,22 +20,35 @@ import json
 import sys
 from dataclasses import asdict
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from engram.benchmark.runner import VectorScoresFn, run_retrieval_benchmark
 from engram.relevance.semantic.base import Reranker
+
+if TYPE_CHECKING:
+    from engram.relevance.semantic.config import SemanticConfig
+
+
+def _scorer_config(backend: str, embed_model: str | None) -> SemanticConfig:
+    """Benchmark scorer config: the persistent embedding cache is disabled
+    so measurements come from the model, not whatever a previous run left
+    in ~/.engram/cache (hermetic harness, same reason the ratchet pins
+    fastembed)."""
+    from engram.relevance.semantic.config import SemanticConfig
+
+    if embed_model:
+        return SemanticConfig(
+            backend=backend, embed_model=embed_model, embed_cache_enabled=False
+        )
+    return SemanticConfig(backend=backend, embed_cache_enabled=False)
 
 
 def _build_scorer_fn(backend: str, embed_model: str | None) -> VectorScoresFn | None:
     if backend == "none":
         return None
-    from engram.relevance.semantic.config import SemanticConfig
     from engram.relevance.semantic.scoring import SemanticScorer
 
-    if embed_model:
-        cfg = SemanticConfig(backend=backend, embed_model=embed_model)
-    else:
-        cfg = SemanticConfig(backend=backend)
-    return SemanticScorer(cfg).vector_scores
+    return SemanticScorer(_scorer_config(backend, embed_model)).vector_scores
 
 
 def _build_reranker(enabled: bool, rerank_model: str | None) -> Reranker | None:

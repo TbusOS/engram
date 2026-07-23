@@ -98,6 +98,23 @@ def test_parse_rerank_enabled_toggle() -> None:
     assert cfg.rerank_enabled is False
 
 
+def test_parse_embed_cache_knobs() -> None:
+    """Persistent-cache defaults: enabled, 50k-row LRU cap; both overridable."""
+    cfg = parse_semantic_config({"backend": "local"})
+    assert cfg.embed_cache_enabled is True
+    assert cfg.embed_cache_max_entries == 50_000
+    cfg = parse_semantic_config(
+        {"backend": "local", "embed_cache_enabled": False, "embed_cache_max_entries": 10}
+    )
+    assert cfg.embed_cache_enabled is False
+    assert cfg.embed_cache_max_entries == 10
+
+
+def test_parse_rejects_nonpositive_cache_entries() -> None:
+    with pytest.raises(ValueError, match="embed_cache_max_entries"):
+        parse_semantic_config({"backend": "local", "embed_cache_max_entries": 0})
+
+
 def test_api_keys_never_in_repr() -> None:
     cfg = SemanticConfig(
         backend="remote", embed_api_key="SECRET-EMBED", rerank_api_key="SECRET-RERANK"
