@@ -376,8 +376,10 @@ def test_context_pack_vector_scores_reach_the_gate(
     # Nonsense query: BM25 recalls nothing, so only the stubbed vector
     # channel can pull the k8s memory into the ranked pack.
     def fake_signals(task: str, assets: object) -> object:
+        from engram.relevance.semantic.config import SemanticConfig
+
         scores = {a.id: (1.0 if "k8s" in a.id else 0.0) for a in assets}  # type: ignore[attr-defined]
-        return (scores, None, 20)
+        return (scores, None, SemanticConfig())
 
     monkeypatch.setattr("engram.commands.context._semantic_signals", fake_signals)
     runner = CliRunner()
@@ -412,8 +414,10 @@ def test_context_pack_reranker_reaches_the_gate(
                 return [1.0 if preferred_fragment in d else 0.0 for d in docs]
 
         def fake_signals(task: str, assets: object) -> object:
+            from engram.relevance.semantic.config import SemanticConfig
+
             scores = {a.id: 1.0 for a in assets}  # type: ignore[attr-defined]
-            return (scores, _Prefer(), 20)
+            return (scores, _Prefer(), SemanticConfig())
 
         return fake_signals
 
@@ -440,3 +444,46 @@ def test_context_pack_reranker_reaches_the_gate(
     # The reranker's preference flips the winner — proof the gate consumed it.
     assert "k8s" in top_id("k8s")
     assert "kernel" in top_id("kernel mm/")
+
+
+def test_context_pack_plumbs_config_knobs_into_the_gate(
+    populated_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The [relevance.semantic] rrf/rerank knobs reach RelevanceRequest —
+    config is the single source, callers never hardcode gate defaults."""
+    from engram.relevance.semantic.config import SemanticConfig
+
+    cfg = SemanticConfig(
+        rrf_k=7, rrf_weight_bm25=0.5, rrf_weight_vector=3.0, rerank_top_k=9
+    )
+
+    def fake_signals(task: str, assets: object) -> object:
+        return ({}, None, cfg)
+
+    captured: dict[str, object] = {}
+    import engram.commands.context as context_mod
+
+    real_gate = context_mod.run_relevance_gate
+
+    def spy_gate(request: object) -> object:
+        captured["request"] = request
+        return real_gate(request)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(context_mod, "_semantic_signals", fake_signals)
+    monkeypatch.setattr(context_mod, "run_relevance_gate", spy_gate)
+    runner = CliRunner()
+    _invoke(
+        runner,
+        "--dir",
+        str(populated_project),
+        "context",
+        "pack",
+        "--task",
+        "anything",
+        "--no-continuation",
+    )
+    req = captured["request"]
+    assert req.rrf_k == 7  # type: ignore[attr-defined]
+    assert req.rrf_weight_bm25 == 0.5  # type: ignore[attr-defined]
+    assert req.rrf_weight_vector == 3.0  # type: ignore[attr-defined]
+    assert req.rerank_top_k == 9  # type: ignore[attr-defined]

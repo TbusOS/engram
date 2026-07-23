@@ -36,11 +36,66 @@ def test_local_without_fastembed_raises_actionable() -> None:
         build_reranker(SemanticConfig(backend="local"))
 
 
-def test_remote_not_yet_implemented() -> None:
-    with pytest.raises(NotImplementedError):
+def test_remote_embedder_requires_endpoint() -> None:
+    """backend=remote without embed_endpoint is an actionable config error,
+    not a crash and not a silent BM25 downgrade."""
+    with pytest.raises(ValueError, match="embed_endpoint"):
         build_embedder(SemanticConfig(backend="remote"))
-    with pytest.raises(NotImplementedError):
-        build_reranker(SemanticConfig(backend="remote"))
+
+
+def test_remote_builds_embedder_and_reranker() -> None:
+    cfg = SemanticConfig(
+        backend="remote",
+        embed_endpoint="http://localhost:11434/v1",
+        embed_api_model="nomic-embed-text",
+        rerank_endpoint="https://api.example.com/v2/rerank",
+    )
+    from engram.relevance.semantic.remote import RemoteEmbedder, RemoteReranker
+
+    assert isinstance(build_embedder(cfg), RemoteEmbedder)
+    assert isinstance(build_reranker(cfg), RemoteReranker)
+
+
+def test_remote_reranker_none_without_endpoint() -> None:
+    """Remote embed-only is a valid setup: no rerank_endpoint → no reranker,
+    the gate keeps the fused order."""
+    cfg = SemanticConfig(
+        backend="remote",
+        embed_endpoint="http://localhost:11434/v1",
+    )
+    assert build_reranker(cfg) is None
+
+
+def test_remote_embedder_requires_api_model() -> None:
+    with pytest.raises(ValueError, match="embed_api_model"):
+        build_embedder(
+            SemanticConfig(backend="remote", embed_endpoint="http://h/v1")
+        )
+
+
+def test_remote_key_env_ref_enforces_allowlist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """$ENV expansion for remote keys goes through the shared F1 allowlist:
+    $HOME must be rejected, an allowlisted name must resolve."""
+    cfg_bad = SemanticConfig(
+        backend="remote",
+        embed_endpoint="http://h/v1",
+        embed_api_model="m",
+        embed_api_key="$HOME",
+    )
+    with pytest.raises(ValueError, match="allowlist"):
+        build_embedder(cfg_bad)
+
+    monkeypatch.setenv("ACME_API_KEY", "resolved-secret")
+    cfg_ok = SemanticConfig(
+        backend="remote",
+        embed_endpoint="http://h/v1",
+        embed_api_model="m",
+        embed_api_key="$ACME_API_KEY",
+    )
+    embedder = build_embedder(cfg_ok)
+    assert embedder is not None
 
 
 def test_stub_backends_satisfy_protocols() -> None:
@@ -96,6 +151,41 @@ def test_parse_rerank_enabled_toggle() -> None:
     assert parse_semantic_config({"backend": "local"}).rerank_enabled is True
     cfg = parse_semantic_config({"backend": "local", "rerank_enabled": False})
     assert cfg.rerank_enabled is False
+
+
+def test_parse_rrf_knobs_defaults_and_validation() -> None:
+    """RRF knobs ride in config so callers stop hardcoding gate defaults;
+    validation per the retrieval spec: k >= 1, weights finite and >= 0,
+    at least one weight positive (both zero would drop every candidate)."""
+    cfg = parse_semantic_config({"backend": "local"})
+    assert cfg.rrf_k == 60
+    assert cfg.rrf_weight_bm25 == 1.0
+    assert cfg.rrf_weight_vector == 1.0
+
+    cfg = parse_semantic_config(
+        {"backend": "local", "rrf_k": 10, "rrf_weight_vector": 2.5}
+    )
+    assert cfg.rrf_k == 10
+    assert cfg.rrf_weight_vector == 2.5
+
+    with pytest.raises(ValueError, match="rrf_k"):
+        parse_semantic_config({"backend": "local", "rrf_k": 0})
+    with pytest.raises(ValueError, match="rrf_weight"):
+        parse_semantic_config({"backend": "local", "rrf_weight_bm25": -1.0})
+    with pytest.raises(ValueError, match="rrf_weight"):
+        parse_semantic_config({"backend": "local", "rrf_weight_vector": float("nan")})
+    with pytest.raises(ValueError, match="rrf_weight"):
+        parse_semantic_config(
+            {"backend": "local", "rrf_weight_bm25": 0.0, "rrf_weight_vector": 0.0}
+        )
+
+
+def test_parse_remote_timeout_validation() -> None:
+    assert parse_semantic_config({"backend": "local"}).remote_timeout_seconds == 30.0
+    cfg = parse_semantic_config({"backend": "remote", "remote_timeout_seconds": 5.5})
+    assert cfg.remote_timeout_seconds == 5.5
+    with pytest.raises(ValueError, match="remote_timeout_seconds"):
+        parse_semantic_config({"backend": "remote", "remote_timeout_seconds": 0})
 
 
 def test_parse_embed_cache_knobs() -> None:

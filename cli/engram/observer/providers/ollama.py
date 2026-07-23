@@ -27,15 +27,14 @@ from engram.observer.providers.base import (
     ProviderUnavailable,
 )
 
-_ALLOWED_SCHEMES = {"http", "https"}
-
 
 def _validate_endpoint(endpoint: str) -> None:
-    parsed = urllib.parse.urlparse(endpoint)
-    if parsed.scheme not in _ALLOWED_SCHEMES or not parsed.netloc:
-        raise ProviderError(
-            f"ollama endpoint must be http(s)://; got {endpoint!r}"
-        )
+    from engram.core.provider_http import validate_http_endpoint
+
+    try:
+        validate_http_endpoint(endpoint, label="ollama")
+    except ValueError as exc:
+        raise ProviderError(str(exc)) from exc
 
 __all__ = ["make_ollama_provider"]
 

@@ -200,6 +200,12 @@ class SemanticScorer:
                 return {}
 
     @property
+    def config(self) -> SemanticConfig:
+        """The scorer's parsed config — callers plumb its gate knobs
+        (rrf_k / rrf weights / rerank_top_k) into RelevanceRequest."""
+        return self._config
+
+    @property
     def rerank_top_k(self) -> int:
         """``RelevanceRequest.rerank_top_k`` for this scorer's config."""
         return self._config.rerank_top_k
@@ -222,7 +228,8 @@ class SemanticScorer:
             if self._reranker is None:
                 try:
                     inner = self._reranker_factory(self._config)
-                except ImportError:
+                except (ImportError, ValueError):
+                    # Actionable config problems surface, same as the embedder.
                     raise
                 except Exception:
                     self._reranker_build_failed = True
@@ -247,9 +254,10 @@ class SemanticScorer:
         if self._embedder is None:
             try:
                 self._embedder = self._factory(self._config)
-            except ImportError:
-                # Actionable config problem ("pip install engram[ml]") —
-                # surface it, do not silently run without semantics.
+            except (ImportError, ValueError):
+                # Actionable config problems ("pip install engram[ml]",
+                # missing remote endpoint, rejected $ENV key ref) —
+                # surface them, do not silently run without semantics.
                 raise
             except Exception:
                 self._build_failed = True

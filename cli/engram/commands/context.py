@@ -39,6 +39,7 @@ from engram.relevance.gate import (
     run_relevance_gate,
 )
 from engram.relevance.semantic.base import Reranker
+from engram.relevance.semantic.config import SemanticConfig
 
 __all__ = ["context_cmd"]
 
@@ -82,12 +83,14 @@ def _load_assets(project_root: Path) -> list[Asset]:
 
 def _semantic_signals(
     task: str, assets: Sequence[Asset]
-) -> tuple[Mapping[str, float], Reranker | None, int]:
-    """Stage-3 + Stage-5.5 semantic signals: ``(vector_scores, reranker, top_k)``.
+) -> tuple[Mapping[str, float], Reranker | None, SemanticConfig]:
+    """Stage-3 + Stage-5.5 semantic signals: ``(vector_scores, reranker, config)``.
 
+    The config rides along so the gate knobs ([relevance.semantic] rrf_k /
+    rrf weights / rerank_top_k) reach RelevanceRequest from one source.
     The CLI is one-shot, so a fresh scorer per invocation IS build-once;
     long-running callers (MCP / web) hold the process scorer instead.
-    ``backend = none`` (the default) returns ``({}, None, top_k)`` without
+    ``backend = none`` (the default) returns ``({}, None, config)`` without
     touching any ML dependency.
     """
     # Local import — the default BM25 path must not pay semantic imports.
@@ -97,7 +100,7 @@ def _semantic_signals(
     return (
         scorer.vector_scores(task, assets),
         scorer.reranker(),
-        scorer.rerank_top_k,
+        scorer.config,
     )
 
 
@@ -292,7 +295,7 @@ def pack_cmd(
     # (missing engram[ml] extra, bad config value) is the user's to fix —
     # surface it as a clean CLI error instead of silently running lexical-only.
     try:
-        vector_scores, reranker, rerank_top_k = _semantic_signals(task, assets)
+        vector_scores, reranker, sem_cfg = _semantic_signals(task, assets)
     except (ImportError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
 
@@ -304,8 +307,11 @@ def pack_cmd(
         task_hash=effective_task_hash,
         sessions=sessions,
         vector_scores=vector_scores,
+        rrf_k=sem_cfg.rrf_k,
+        rrf_weight_bm25=sem_cfg.rrf_weight_bm25,
+        rrf_weight_vector=sem_cfg.rrf_weight_vector,
         reranker=reranker,
-        rerank_top_k=rerank_top_k,
+        rerank_top_k=sem_cfg.rerank_top_k,
     )
     result = run_relevance_gate(req)
 

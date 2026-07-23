@@ -190,8 +190,10 @@ def test_context_preview_consults_semantic_channel(
             return None
 
         @property
-        def rerank_top_k(self) -> int:
-            return 20
+        def config(self) -> object:
+            from engram.relevance.semantic.config import SemanticConfig
+
+            return SemanticConfig()
 
     monkeypatch.setattr("engram.web.pages._semantic_degraded", False)
     monkeypatch.setattr(
@@ -240,8 +242,10 @@ def test_context_preview_consults_reranker(
             return _Recorder()
 
         @property
-        def rerank_top_k(self) -> int:
-            return 20
+        def config(self) -> object:
+            from engram.relevance.semantic.config import SemanticConfig
+
+            return SemanticConfig()
 
     monkeypatch.setattr("engram.web.pages._semantic_degraded", False)
     monkeypatch.setattr(

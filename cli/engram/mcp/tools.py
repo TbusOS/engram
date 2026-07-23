@@ -183,6 +183,7 @@ def _handle_context_pack(
     except ImportError as exc:
         raise ValueError(str(exc)) from exc
 
+    sem_cfg = scorer.config
     result = run_relevance_gate(
         RelevanceRequest(
             query=task,
@@ -190,8 +191,11 @@ def _handle_context_pack(
             budget_tokens=budget,
             now=date.today(),
             vector_scores=vector_scores,
+            rrf_k=sem_cfg.rrf_k,
+            rrf_weight_bm25=sem_cfg.rrf_weight_bm25,
+            rrf_weight_vector=sem_cfg.rrf_weight_vector,
             reranker=reranker,
-            rerank_top_k=scorer.rerank_top_k,
+            rerank_top_k=sem_cfg.rerank_top_k,
         )
     )
     return {

@@ -177,6 +177,30 @@ def test_missing_extra_import_error_propagates() -> None:
         scorer.vector_scores("alpha", [_asset("local/a", "alpha")])
 
 
+def test_config_value_error_propagates_not_degrades() -> None:
+    """A ValueError from the factory is a config problem (bad remote
+    endpoint, rejected $ENV ref) the user must fix — like ImportError it
+    surfaces; silent BM25 downgrade would hide it forever."""
+
+    def factory(cfg: SemanticConfig) -> VocabEmbedder:
+        raise ValueError("[relevance.semantic] embed_endpoint is required")
+
+    scorer = SemanticScorer(SemanticConfig(backend="remote"), embedder_factory=factory)
+    with pytest.raises(ValueError, match="embed_endpoint"):
+        scorer.vector_scores("alpha", [_asset("local/a", "alpha")])
+
+
+def test_reranker_config_value_error_propagates() -> None:
+    def factory(cfg: SemanticConfig) -> object:
+        raise ValueError("env var 'HOME' is not in the api_key allowlist")
+
+    scorer = SemanticScorer(
+        SemanticConfig(backend="remote"), reranker_factory=factory
+    )
+    with pytest.raises(ValueError, match="allowlist"):
+        scorer.reranker()
+
+
 def test_build_crash_degrades_permanently_and_logs_once(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

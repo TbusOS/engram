@@ -123,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 2
         report = run_retrieval_benchmark(args.store, args.goldset, fn, reranker)
-    except ImportError as exc:
+    except (ImportError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 

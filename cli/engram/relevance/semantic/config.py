@@ -7,6 +7,7 @@ lands in the design's §5 step 5.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -40,6 +41,12 @@ class SemanticConfig:
     # Content-addressed by (embed_model, sha256(body)); LRU-capped.
     embed_cache_enabled: bool = True
     embed_cache_max_entries: int = DEFAULT_MAX_ENTRIES
+    # Stage-3 RRF fusion knobs (retrieval spec §4.2), carried in config so
+    # callers plumb them into RelevanceRequest instead of hardcoding.
+    rrf_k: int = 60
+    rrf_weight_bm25: float = 1.0
+    rrf_weight_vector: float = 1.0
+    remote_timeout_seconds: float = 30.0
     # remote backend (§5 step 5):
     embed_endpoint: str | None = None
     embed_api_model: str | None = None
@@ -81,6 +88,31 @@ def parse_semantic_config(raw: dict[str, Any] | None) -> SemanticConfig:
             f"[relevance.semantic] embed_cache_max_entries must be > 0, got {cache_max}"
         )
 
+    rrf_k = int(raw.get("rrf_k", 60))
+    if rrf_k < 1:
+        raise ValueError(f"[relevance.semantic] rrf_k must be >= 1, got {rrf_k}")
+
+    weights = {
+        "rrf_weight_bm25": float(raw.get("rrf_weight_bm25", 1.0)),
+        "rrf_weight_vector": float(raw.get("rrf_weight_vector", 1.0)),
+    }
+    for name, weight in weights.items():
+        if not math.isfinite(weight) or weight < 0.0:
+            raise ValueError(
+                f"[relevance.semantic] {name} must be finite and >= 0, got {weight}"
+            )
+    if all(weight == 0.0 for weight in weights.values()):
+        raise ValueError(
+            "[relevance.semantic] rrf_weight_bm25 and rrf_weight_vector "
+            "cannot both be zero — every candidate would fuse to 0 and be dropped"
+        )
+
+    timeout = float(raw.get("remote_timeout_seconds", 30.0))
+    if not math.isfinite(timeout) or timeout <= 0.0:
+        raise ValueError(
+            f"[relevance.semantic] remote_timeout_seconds must be > 0, got {timeout}"
+        )
+
     return SemanticConfig(
         backend=backend,
         embed_model=str(
@@ -92,6 +124,10 @@ def parse_semantic_config(raw: dict[str, Any] | None) -> SemanticConfig:
         rerank_top_k=top_k,
         embed_cache_enabled=bool(raw.get("embed_cache_enabled", True)),
         embed_cache_max_entries=cache_max,
+        rrf_k=rrf_k,
+        rrf_weight_bm25=weights["rrf_weight_bm25"],
+        rrf_weight_vector=weights["rrf_weight_vector"],
+        remote_timeout_seconds=timeout,
         embed_endpoint=_opt_str(raw, "embed_endpoint"),
         embed_api_model=_opt_str(raw, "embed_api_model"),
         embed_api_key=_opt_str(raw, "embed_api_key"),

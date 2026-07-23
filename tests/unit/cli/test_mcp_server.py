@@ -425,8 +425,10 @@ def test_tools_call_context_pack_vector_rescues_zero_bm25_doc(
             return None
 
         @property
-        def rerank_top_k(self) -> int:
-            return 20
+        def config(self) -> object:
+            from engram.relevance.semantic.config import SemanticConfig
+
+            return SemanticConfig()
 
     monkeypatch.setattr(
         "engram.relevance.semantic.scoring.get_process_scorer",
@@ -486,8 +488,10 @@ def test_tools_call_context_pack_reranker_orders_top(
             return _Prefer()
 
         @property
-        def rerank_top_k(self) -> int:
-            return 20
+        def config(self) -> object:
+            from engram.relevance.semantic.config import SemanticConfig
+
+            return SemanticConfig()
 
     def top_for(fragment: str) -> str:
         monkeypatch.setattr(

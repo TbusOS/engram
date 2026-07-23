@@ -356,13 +356,16 @@ _semantic_degraded = False
 
 def _preview_semantic(
     task: str, assets: list[Any]
-) -> tuple[dict[str, float], Any, int]:
-    """Stage-3 + Stage-5.5 signals ``(vector_scores, reranker, top_k)`` for
-    the preview; degrades to BM25, never raises. The degraded top_k value is
-    irrelevant — the gate ignores it when the reranker is ``None``."""
+) -> tuple[dict[str, float], Any, Any]:
+    """Stage-3 + Stage-5.5 signals ``(vector_scores, reranker, config)`` for
+    the preview; degrades to BM25, never raises. The degraded path returns
+    the default config — with no vector scores and no reranker its gate
+    knobs are inert."""
     global _semantic_degraded
+    from engram.relevance.semantic.config import SemanticConfig
+
     if _semantic_degraded:
-        return ({}, None, 20)
+        return ({}, None, SemanticConfig())
     from engram.relevance.semantic import scoring as semantic_scoring
 
     try:
@@ -370,7 +373,7 @@ def _preview_semantic(
         return (
             dict(scorer.vector_scores(task, assets)),
             scorer.reranker(),
-            scorer.rerank_top_k,
+            scorer.config,
         )
     except Exception:
         _semantic_degraded = True
@@ -379,7 +382,7 @@ def _preview_semantic(
             "(restart the web server after fixing the config)",
             exc_info=True,
         )
-        return ({}, None, 20)
+        return ({}, None, SemanticConfig())
 
 
 def _run_gate(root: Path, task: str, budget: int) -> dict[str, Any]:
@@ -415,7 +418,7 @@ def _run_gate(root: Path, task: str, budget: int) -> dict[str, Any]:
                     size_bytes=p.stat().st_size,
                 )
             )
-    vector_scores, reranker, rerank_top_k = _preview_semantic(task, assets)
+    vector_scores, reranker, sem_cfg = _preview_semantic(task, assets)
     res = run_relevance_gate(
         RelevanceRequest(
             query=task,
@@ -423,8 +426,11 @@ def _run_gate(root: Path, task: str, budget: int) -> dict[str, Any]:
             budget_tokens=budget,
             now=date.today(),
             vector_scores=vector_scores,
+            rrf_k=sem_cfg.rrf_k,
+            rrf_weight_bm25=sem_cfg.rrf_weight_bm25,
+            rrf_weight_vector=sem_cfg.rrf_weight_vector,
             reranker=reranker,
-            rerank_top_k=rerank_top_k,
+            rerank_top_k=sem_cfg.rerank_top_k,
         )
     )
     return {

@@ -28,10 +28,14 @@ from __future__ import annotations
 
 import json
 import urllib.error
-import urllib.parse
 import urllib.request
 from typing import Any
 
+from engram.core.provider_http import (
+    NoCrossHostAuthRedirect,
+    safe_opener,
+    validate_http_endpoint,
+)
 from engram.observer.providers.base import (
     Provider,
     ProviderAuthError,
@@ -47,50 +51,19 @@ __all__ = ["make_openai_compatible_provider"]
 DEFAULT_TIMEOUT_SECONDS = 60.0
 
 
-_ALLOWED_SCHEMES = {"http", "https"}
+# Shared implementation lives in engram.core.provider_http (extracted so the
+# relevance remote backend reuses the reviewed F2 behavior); this alias keeps
+# the security-fix tests' import path stable.
+_NoCrossHostAuthRedirect = NoCrossHostAuthRedirect
 
-
-class _NoCrossHostAuthRedirect(urllib.request.HTTPRedirectHandler):
-    """Drop the Authorization header on redirects that change host.
-
-    Security reviewer F2 — without this, a 302 to attacker.example
-    receives our ``Bearer <api_key>``. Same-host redirects keep the
-    header so legitimate API surface migrations still work.
-    """
-
-    def redirect_request(
-        self,
-        req: urllib.request.Request,
-        fp: Any,
-        code: int,
-        msg: str,
-        headers: Any,
-        newurl: str,
-    ) -> urllib.request.Request | None:
-        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new_req is None:
-            return None
-        old_host = urllib.parse.urlparse(req.full_url).netloc
-        new_host = urllib.parse.urlparse(newurl).netloc
-        if old_host != new_host:
-            for header_name in ("Authorization", "Auth"):
-                # urllib.Request stores headers case-insensitively under
-                # ``unredirected_hdrs`` and ``headers``; clear both.
-                new_req.unredirected_hdrs.pop(header_name, None)
-                new_req.headers.pop(header_name, None)
-        return new_req
-
-
-def _safe_opener() -> urllib.request.OpenerDirector:
-    return urllib.request.build_opener(_NoCrossHostAuthRedirect)
+_safe_opener = safe_opener
 
 
 def _validate_endpoint(endpoint: str) -> None:
-    parsed = urllib.parse.urlparse(endpoint)
-    if parsed.scheme not in _ALLOWED_SCHEMES or not parsed.netloc:
-        raise ProviderError(
-            f"openai-compatible endpoint must be http(s)://; got {endpoint!r}"
-        )
+    try:
+        validate_http_endpoint(endpoint, label="openai-compatible")
+    except ValueError as exc:
+        raise ProviderError(str(exc)) from exc
 
 
 def make_openai_compatible_provider(
