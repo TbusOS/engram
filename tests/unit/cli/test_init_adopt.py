@@ -33,7 +33,6 @@ from engram.commands.init import STORE_VERSION, adopt_project
 from engram.commands.memory import graph_db_path
 from engram.core.graph_db import open_graph_db
 
-
 _VALID_FM = """\
 ---
 name: confirm before push
@@ -183,7 +182,7 @@ Pointer body.
 # ------------------------------------------------------------------
 
 
-def _run(target: Path, *args: str) -> "object":
+def _run(target: Path, *args: str) -> object:
     runner = CliRunner()
     return runner.invoke(
         cli, ["--dir", str(target), "init", *args], catch_exceptions=False

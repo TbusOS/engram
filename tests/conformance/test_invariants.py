@@ -22,7 +22,6 @@ from engram.cli import cli
 from engram.commands.init import init_project
 from engram.conformance import Invariant, check_conformance, list_invariants
 
-
 # ------------------------------------------------------------------
 # Helpers
 # ------------------------------------------------------------------

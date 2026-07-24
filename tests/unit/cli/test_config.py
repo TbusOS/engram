@@ -94,7 +94,7 @@ def test_get_missing_key_raises(fake_home: Path) -> None:
 
 def test_get_missing_nested_key_raises(fake_home: Path) -> None:
     set_config_value("ui.theme", "dark")
-    with pytest.raises(ConfigKeyError, match="ui.font"):
+    with pytest.raises(ConfigKeyError, match=r"ui\.font"):
         get_config_value("ui.font")
 
 

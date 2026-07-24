@@ -11,15 +11,15 @@ from pathlib import Path
 
 import pytest
 
+from engram.workflow.fixtures import evaluate_assertions, run_fixtures
 from engram.workflow.format import (
+    FixtureAssertion,
     WorkflowFormatError,
     parse_fixture,
     parse_metrics,
     parse_workflow_file,
     render_workflow_file,
 )
-from engram.workflow.fixtures import evaluate_assertions, run_fixtures
-from engram.workflow.format import FixtureAssertion
 from engram.workflow.paths import validate_workflow_name, workflow_dir
 from engram.workflow.rev import (
     WorkflowExistsError,
@@ -31,7 +31,6 @@ from engram.workflow.rev import (
     snapshot_revision,
 )
 from engram.workflow.runner import SpineError, SpineOutcome, record_run, run_spine
-
 
 # ----------------------------------------------------------------------
 # paths

@@ -14,7 +14,6 @@ from engram.observer.protocol import (
     render_event_line,
 )
 
-
 # ------------------------------------------------------------------
 # parse_event happy path
 # ------------------------------------------------------------------
@@ -119,7 +118,7 @@ def test_allowed_kinds_complete() -> None:
         "error",
         "session_end",
     }
-    assert ALLOWED_EVENT_KINDS == expected
+    assert expected == ALLOWED_EVENT_KINDS
 
 
 # ------------------------------------------------------------------

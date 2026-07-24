@@ -12,7 +12,6 @@ import pytest
 
 from engram.core.fs import acquire_lock, atomic_symlink, write_atomic
 
-
 # ------------------------------------------------------------------
 # write_atomic
 # ------------------------------------------------------------------
@@ -120,9 +119,8 @@ def test_acquire_lock_releases_on_exit(tmp_path: Path) -> None:
 
 def test_acquire_lock_releases_on_exception(tmp_path: Path) -> None:
     lock = tmp_path / "x.lock"
-    with pytest.raises(RuntimeError, match="boom"):
-        with acquire_lock(lock):
-            raise RuntimeError("boom")
+    with pytest.raises(RuntimeError, match="boom"), acquire_lock(lock):
+        raise RuntimeError("boom")
     # Lock is released even after exception.
     with acquire_lock(lock):
         pass

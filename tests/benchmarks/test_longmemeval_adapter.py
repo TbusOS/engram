@@ -148,11 +148,11 @@ def test_hostile_question_type_cannot_escape_the_store(tmp_path: Path) -> None:
     for p in escaped:
         assert p.parent == out
     # The query line keeps the raw label for traceability.
-    line = [
+    line = next(
         ln
         for ln in (out / "goldset.jsonl").read_text().splitlines()
         if ln.startswith("{")
-    ][0]
+    )
     assert '"../../pwned"' in line
 
 

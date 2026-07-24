@@ -28,7 +28,6 @@ from engram.relevance.gate import (
     run_relevance_gate,
 )
 
-
 NOW = date(2026, 4, 22)
 
 

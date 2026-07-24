@@ -45,7 +45,7 @@ def _send(a: Path, summary: str = "GET 404 fix") -> str:
 
 
 def test_sender_sees_resolution_once(two_repos: tuple[Path, Path]) -> None:
-    a, b = two_repos
+    a, _b = two_repos
     mid = _send(a)
     resolve(message_id=mid, recipient_id="acme/service-b", note="Fixed in abc123")
 
@@ -60,7 +60,7 @@ def test_sender_sees_resolution_once(two_repos: tuple[Path, Path]) -> None:
 
 
 def test_acknowledge_then_resolve_both_surface(two_repos: tuple[Path, Path]) -> None:
-    a, b = two_repos
+    a, _b = two_repos
     mid = _send(a)
     acknowledge(message_id=mid, recipient_id="acme/service-b")
     first = collect_reverse_notifications(a)
@@ -72,7 +72,7 @@ def test_acknowledge_then_resolve_both_surface(two_repos: tuple[Path, Path]) -> 
 
 
 def test_advance_false_does_not_consume(two_repos: tuple[Path, Path]) -> None:
-    a, b = two_repos
+    a, _b = two_repos
     mid = _send(a)
     resolve(message_id=mid, recipient_id="acme/service-b", note="x")
     peek = collect_reverse_notifications(a, advance=False)
@@ -94,7 +94,7 @@ def test_render_empty_is_blank() -> None:
 
 
 def test_render_includes_note(two_repos: tuple[Path, Path]) -> None:
-    a, b = two_repos
+    a, _b = two_repos
     mid = _send(a)
     resolve(message_id=mid, recipient_id="acme/service-b", note="see PR 42")
     block = render_reverse_notifications(collect_reverse_notifications(a))
@@ -117,7 +117,7 @@ def test_no_journal_is_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_review_surfaces_updates(two_repos: tuple[Path, Path]) -> None:
-    a, b = two_repos
+    a, _b = two_repos
     mid = _send(a)
     resolve(message_id=mid, recipient_id="acme/service-b", note="fixed")
     res = CliRunner().invoke(cli, ["--dir", str(a), "review"])
@@ -132,7 +132,7 @@ def test_review_surfaces_updates(two_repos: tuple[Path, Path]) -> None:
 def test_review_json_includes_inbox_updates(two_repos: tuple[Path, Path]) -> None:
     import json
 
-    a, b = two_repos
+    a, _b = two_repos
     mid = _send(a)
     resolve(message_id=mid, recipient_id="acme/service-b", note="fixed")
     res = CliRunner().invoke(cli, ["--dir", str(a), "--format", "json", "review"])
@@ -142,7 +142,7 @@ def test_review_json_includes_inbox_updates(two_repos: tuple[Path, Path]) -> Non
 
 
 def test_status_surfaces_updates(two_repos: tuple[Path, Path]) -> None:
-    a, b = two_repos
+    a, _b = two_repos
     mid = _send(a)
     resolve(message_id=mid, recipient_id="acme/service-b", note="fixed")
     res = CliRunner().invoke(cli, ["--dir", str(a), "status"])

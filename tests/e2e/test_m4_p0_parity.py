@@ -41,7 +41,6 @@ from engram.cli import cli
 from engram.conformance import check_conformance
 from engram.mcp.server import ServerContext, dispatch
 
-
 FIXTURE_DIR = Path(__file__).resolve().parent.parent / "fixtures" / "v0.1_store"
 
 
@@ -109,7 +108,8 @@ def test_m4_p0_operator_journey(project: Path, home: Path) -> None:
             f"{name} description",
             "--body",
             "body.\n\n**Why:** reason.\n\n**How to apply:** always.",
-        ] + extra
+            *extra,
+        ]
         _invoke(runner, *args)
 
     # 3) list + search — 4 assets, kernel search finds the user asset.

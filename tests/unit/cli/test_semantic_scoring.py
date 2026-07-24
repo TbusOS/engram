@@ -335,7 +335,7 @@ def test_concurrent_cold_start_builds_embedder_once() -> None:
     def worker() -> None:
         try:
             results.append(scorer.vector_scores("alpha", assets))
-        except BaseException as exc:  # noqa: BLE001 - collected for assertion
+        except BaseException as exc:
             errors.append(exc)
 
     threads = [threading.Thread(target=worker) for _ in range(8)]

@@ -14,7 +14,6 @@ from engram.adapters.renderer import (
     apply_managed_block,
 )
 
-
 MANAGED = "managed content v1"
 
 

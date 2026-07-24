@@ -18,7 +18,7 @@ from engram.observer.session import (
     render_session_file,
     session_path,
 )
-from engram.observer.tier2 import distill_sessions, SessionForDistill
+from engram.observer.tier2 import SessionForDistill, distill_sessions
 
 
 @pytest.fixture

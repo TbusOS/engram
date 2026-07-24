@@ -8,8 +8,8 @@ from engram.relevance.gate import (
     Asset,
     RelevanceRequest,
     SessionContinuation,
-    select_session_continuations,
     run_relevance_gate,
+    select_session_continuations,
 )
 
 

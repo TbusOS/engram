@@ -33,7 +33,6 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
-
 # ----------------------------------------------------------------------
 # A1 — protocol._server_timestamp uses single now()
 # ----------------------------------------------------------------------

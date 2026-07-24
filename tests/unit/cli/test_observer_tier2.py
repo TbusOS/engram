@@ -14,8 +14,8 @@ from engram.observer.session import (
 )
 from engram.observer.tier2 import (
     DEFAULT_TIER2_MIN_SESSIONS,
-    DistillResult,
     DistilledCandidate,
+    DistillResult,
     SessionForDistill,
     build_distill_prompt,
     distill_sessions,

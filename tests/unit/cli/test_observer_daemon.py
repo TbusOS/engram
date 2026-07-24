@@ -18,7 +18,6 @@ from engram.observer.daemon import (
 from engram.observer.protocol import parse_event
 from engram.observer.queue import enqueue
 
-
 # ----------------------------------------------------------------------
 # SingletonLock
 # ----------------------------------------------------------------------

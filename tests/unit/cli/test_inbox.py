@@ -28,7 +28,6 @@ from engram.inbox.messenger import (
     send_message,
 )
 
-
 # ------------------------------------------------------------------
 # Fixtures
 # ------------------------------------------------------------------
@@ -278,7 +277,7 @@ def test_resolved_is_terminal(home: Path, sender_project: Path) -> None:
     mid = _message_id_from_send(sender_project)
     acknowledge(recipient_id="acme/service-b", message_id=mid)
     resolve(recipient_id="acme/service-b", message_id=mid, note="done")
-    with pytest.raises(ValueError, match="terminal|not.*pending"):
+    with pytest.raises(ValueError, match=r"terminal|not.*pending"):
         acknowledge(recipient_id="acme/service-b", message_id=mid)
 
 

@@ -17,7 +17,6 @@ from engram.core.graph_db import (
     open_graph_db,
 )
 
-
 EXPECTED_TABLES = {
     "assets",
     "references_",
@@ -113,7 +112,7 @@ def test_all_expected_tables_created(tmp_path: Path) -> None:
 def test_all_expected_indexes_created(tmp_path: Path) -> None:
     with open_graph_db(tmp_path / "graph.db") as conn:
         indexes = _list_indexes(conn)
-    assert EXPECTED_INDEXES <= indexes
+    assert indexes >= EXPECTED_INDEXES
 
 
 def test_schema_version_recorded(tmp_path: Path) -> None:
@@ -152,9 +151,8 @@ def test_schema_version_newer_than_supported_raises(tmp_path: Path) -> None:
         conn.commit()
     finally:
         conn.close()
-    with pytest.raises(RuntimeError, match="newer"):
-        with open_graph_db(db_path):
-            pass
+    with pytest.raises(RuntimeError, match="newer"), open_graph_db(db_path):
+        pass
 
 
 # ------------------------------------------------------------------
@@ -231,13 +229,12 @@ def test_insert_asset_stores_optional_fields(tmp_path: Path) -> None:
 
 def test_references_foreign_key_enforced(tmp_path: Path) -> None:
     """Inserting a reference whose from_id is not in assets must fail."""
-    with open_graph_db(tmp_path / "graph.db") as conn:
-        with pytest.raises(sqlite3.IntegrityError):
-            conn.execute(
-                "INSERT INTO references_ (from_id, to_id, kind) VALUES (?, ?, ?)",
-                ("nonexistent-from", "also-nonexistent", "references"),
-            )
-            conn.commit()
+    with open_graph_db(tmp_path / "graph.db") as conn, pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO references_ (from_id, to_id, kind) VALUES (?, ?, ?)",
+            ("nonexistent-from", "also-nonexistent", "references"),
+        )
+        conn.commit()
 
 
 def test_references_accepts_valid_edge(tmp_path: Path) -> None:

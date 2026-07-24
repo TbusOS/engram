@@ -25,7 +25,6 @@ from engram.relevance.temporal import (
     temporal_distance_multiplier,
 )
 
-
 REFERENCE = date(2026, 4, 22)
 
 
@@ -36,7 +35,7 @@ REFERENCE = date(2026, 4, 22)
 
 def test_max_distance_reduction_matches_design() -> None:
     """DESIGN §5.1 Stage 5: 'up to 40% distance reduction'."""
-    assert MAX_DISTANCE_REDUCTION == pytest.approx(0.4)
+    assert pytest.approx(0.4) == MAX_DISTANCE_REDUCTION
 
 
 def test_temporal_window_is_reasonable() -> None:

@@ -12,7 +12,6 @@ from click.testing import CliRunner
 from engram.cli import cli
 from engram.commands.init import STORE_VERSION, init_project
 
-
 # ------------------------------------------------------------------
 # init_project() pure function
 # ------------------------------------------------------------------

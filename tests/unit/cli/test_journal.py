@@ -9,7 +9,6 @@ import pytest
 
 from engram.core.journal import JournalError, append_event, read_events
 
-
 # ------------------------------------------------------------------
 # Happy path
 # ------------------------------------------------------------------
@@ -105,7 +104,7 @@ def test_read_events_raises_on_malformed_line(tmp_path: Path) -> None:
 def test_read_events_error_includes_path(tmp_path: Path) -> None:
     path = tmp_path / "bad.jsonl"
     path.write_text("garbage\n", encoding="utf-8")
-    with pytest.raises(JournalError, match="bad.jsonl"):
+    with pytest.raises(JournalError, match=r"bad\.jsonl"):
         list(read_events(path))
 
 

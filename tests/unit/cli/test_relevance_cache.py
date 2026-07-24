@@ -24,7 +24,6 @@ from engram.relevance.gate import (
     run_relevance_gate,
 )
 
-
 NOW = date(2026, 4, 22)
 
 
@@ -176,7 +175,7 @@ def test_lru_evicts_oldest_when_full() -> None:
     # Only the last 3 keys survive.
     assert c.get(keys[0]) is None
     assert c.get(keys[1]) is None
-    for k in keys[2:]:
+    for _k in keys[2:]:
         # Skip side-effect of get() moving the entry to MRU by re-measuring
         # before any gets; re-init and test directly.
         pass

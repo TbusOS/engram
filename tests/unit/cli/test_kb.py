@@ -18,7 +18,6 @@ from engram.kb.format import (
 )
 from engram.kb.paths import kb_dir, validate_topic_name
 
-
 # ----------------------------------------------------------------------
 # paths + format
 # ----------------------------------------------------------------------

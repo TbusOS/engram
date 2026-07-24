@@ -203,7 +203,7 @@ class TestInstallClaudeCode:
 # ------------------------------------------------------------------
 
 
-def _run(*args: str) -> "object":
+def _run(*args: str) -> object:
     runner = CliRunner()
     return runner.invoke(cli, ["mcp", "install", *args], catch_exceptions=False)
 

@@ -1,0 +1,14 @@
+# Repo-root ruff config so `tests/` (outside cli/) resolves the same
+# settings in every environment (CI runs from the repo root, dev shells
+# often from cli/). Core configuration lives in cli/pyproject.toml.
+extend = "cli/pyproject.toml"
+
+[lint.per-file-ignores]
+# Test fixtures favor readable inline literals over 100-char wrapping.
+"tests/**" = ["E501"]
+
+[lint.isort]
+# The package lives under cli/, so root-relative src detection cannot see
+# it — pin the classification so import order is identical when ruff runs
+# from the repo root (CI) and from cli/ (dev shells).
+known-first-party = ["engram"]

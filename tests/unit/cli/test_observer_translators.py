@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-
 from engram.observer.translators import (
     KNOWN_TRANSLATORS,
     translate,
     translate_claude_code,
     translate_codex,
 )
-
 
 # ----------------------------------------------------------------------
 # Claude Code translator

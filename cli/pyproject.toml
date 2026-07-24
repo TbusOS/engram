@@ -70,6 +70,10 @@ target-version = "py310"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+# Bilingual repo: em dashes and CJK punctuation in prose (docstrings,
+# comments, test strings) are intentional, not confusable typos.
+ignore = ["RUF001", "RUF002", "RUF003"]
+
 
 [tool.mypy]
 strict = true

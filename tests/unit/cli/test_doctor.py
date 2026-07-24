@@ -35,7 +35,6 @@ from engram.commands.init import adopt_project, init_project
 from engram.doctor import run_doctor
 from engram.doctor.types import CheckIssue, DoctorReport, Severity
 
-
 # ------------------------------------------------------------------
 # Fixtures
 # ------------------------------------------------------------------
@@ -202,7 +201,7 @@ class TestMandatoryBudget:
 # ------------------------------------------------------------------
 
 
-def _run(project: Path, *args: str) -> "object":
+def _run(project: Path, *args: str) -> object:
     runner = CliRunner()
     return runner.invoke(
         cli, ["--dir", str(project), "doctor", *args], catch_exceptions=False

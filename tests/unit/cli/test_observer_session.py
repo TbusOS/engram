@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from engram.observer.cli import observe_cmd
+from engram.observer.paths import InvalidSessionIdError
 from engram.observer.session import (
     CLIENT_VALUES,
     DEFAULT_ENFORCEMENT,
@@ -26,7 +27,6 @@ from engram.observer.session import (
     sessions_root,
 )
 
-
 # ----------------------------------------------------------------------
 # Defaults / enums
 # ----------------------------------------------------------------------
@@ -39,7 +39,7 @@ def test_default_scope_and_enforcement() -> None:
 
 
 def test_outcome_values() -> None:
-    assert OUTCOME_VALUES == {"completed", "abandoned", "error", "unknown"}
+    assert {"completed", "abandoned", "error", "unknown"} == OUTCOME_VALUES
 
 
 def test_client_values_match_cli() -> None:
@@ -145,7 +145,7 @@ def test_parse_rejects_unknown_client() -> None:
 
 
 def test_parse_rejects_invalid_session_id() -> None:
-    with pytest.raises(Exception):  # InvalidSessionIdError or SessionParseError
+    with pytest.raises((InvalidSessionIdError, SessionParseError)):
         parse_session_frontmatter(
             {
                 "type": "session",
@@ -261,7 +261,7 @@ def test_session_path_handles_naive_dt_as_utc(tmp_path: Path) -> None:
 
 def test_session_path_validates_id(tmp_path: Path) -> None:
     started = datetime(2026, 4, 26, 14, 0, 0, tzinfo=timezone.utc)
-    with pytest.raises(Exception):  # InvalidSessionIdError
+    with pytest.raises(InvalidSessionIdError):
         session_path("BAD/ID", started_at=started, memory_dir=tmp_path)
 
 

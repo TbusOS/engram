@@ -18,7 +18,6 @@ from engram.observer.install import (
 )
 from engram.observer.install_cli import observer_group
 
-
 # ----------------------------------------------------------------------
 # Registry
 # ----------------------------------------------------------------------

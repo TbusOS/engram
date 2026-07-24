@@ -46,7 +46,6 @@ from engram.observer.tier2 import (
 )
 from engram.wisdom import compute_wisdom_report
 
-
 CLIENTS = ["claude-code", "codex", "cursor", "raw-api", "claude-code"]
 TASK_HASH = "bug-42-fix-pipeline"
 
@@ -124,7 +123,7 @@ def test_cross_5_session_pipeline(env: dict[str, Path]) -> None:
 
         return MECHANICAL_MARKER
 
-    for sid, client, t0, outcome in zip(sids, CLIENTS, started_dates, outcomes, strict=True):
+    for sid, client, t0, _outcome in zip(sids, CLIENTS, started_dates, outcomes, strict=True):
         provider = offline_provider if sid == "s4_offline" else real_provider
         compact_to_session_asset(
             sid,
