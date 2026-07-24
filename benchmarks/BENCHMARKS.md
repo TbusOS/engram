@@ -83,6 +83,39 @@ rerank-score ties settle by scope/enforcement, so the Stage-5 multiplier
 discipline survives reranking. Full-stack floors frozen in
 `floor_semantic.json` (`relevance_rerank` / `calibration_rerank`).
 
+## LOCOMO (external, retrieval-stage) — 2026-07-24
+
+Public-benchmark results via the LOCOMO adapter (`benchmarks/locomo/`,
+T-187): 10 conversations → 272 session assets (pooled into ONE store —
+strictly harder than the official per-conversation protocol, and how a
+real engram store works), 1,973 evidence-bearing questions. These are
+**retrieval-stage** metrics (did the gate surface the evidence
+sessions); published mem0 / Zep / Letta LOCOMO numbers are *answer
+accuracy* from a retrieve-generate-judge loop — a different protocol,
+not directly comparable.
+
+| Config | Gold-set | recall@5 | recall@10 | MRR@10 | nDCG@10 | n |
+|---|---|---|---|---|---|---|
+| BM25 | ALL | 0.827 | 0.898 | 0.735 | 0.761 | 1973 |
+| BM25 | single-hop | 0.925 | 0.963 | 0.790 | 0.832 | 840 |
+| BM25 | multi-hop | 0.508 | 0.673 | 0.582 | 0.530 | 278 |
+| BM25 | temporal | 0.822 | 0.913 | 0.698 | 0.743 | 320 |
+| BM25 | open-domain | 0.537 | 0.659 | 0.506 | 0.505 | 89 |
+| BM25 | adversarial (evidence-bearing) | 0.904 | 0.953 | 0.798 | 0.836 | 446 |
+| fused (jina) | ALL | 0.723 | 0.848 | 0.599 | 0.644 | 1973 |
+
+**The honest headline: BM25 beats the fused channel on LOCOMO** (ALL
+MRR 0.735 vs 0.599) — the opposite of the committed gold-set, and the
+measurement is the point. LOCOMO assets are multi-thousand-token
+conversation transcripts; one embedding vector over a transcript
+covering dozens of topics dilutes into mush, while the questions are
+named-entity factual lookups where BM25's exact term match excels.
+engram's real memories are short curated primers (where fused wins
+decisively, see above) — but this pins the actionable conclusion for
+long-document corpora: the vector channel needs **chunk-level recall**
+before it helps transcripts. Rerank rows land when the measurement run
+completes (cross-encoder over 1,973 x top-20 long docs is hours of CPU).
+
 ## Reading the baselines
 
 **Relevance** — BM25 misses the two zero-overlap paraphrase queries entirely

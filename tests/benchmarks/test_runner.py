@@ -67,6 +67,24 @@ def test_reranker_reorders_the_ranked_tail() -> None:
     assert sorted(reranked_tail) == sorted(plain_tail)  # same recall set
 
 
+def test_goldset_query_with_unicode_line_separator_loads(tmp_path: Path) -> None:
+    """json.dumps(ensure_ascii=False) leaves U+2028/U+2029 raw; the reader
+    must split on real newlines only, or one such query aborts the run."""
+    import json as _json
+
+    from engram.benchmark.runner import load_goldset
+
+    line = _json.dumps(
+        {"query": "before after", "relevant": ["local/x"], "difficulty": "easy"},
+        ensure_ascii=False,
+    )
+    path = tmp_path / "gold.jsonl"
+    path.write_text(line + "\n", encoding="utf-8")
+    loaded = load_goldset(path)
+    assert len(loaded) == 1
+    assert loaded[0].query == "before after"
+
+
 def test_reranker_none_is_the_default_path() -> None:
     assets = load_assets(_STORE)
     query = "release deployment rollback"

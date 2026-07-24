@@ -35,6 +35,37 @@ def test_backend_none_prints_json_metrics(capsys: pytest.CaptureFixture[str]) ->
     assert payload["mrr_at_10"] == pytest.approx(0.670, abs=1e-3)
 
 
+def test_multiple_goldsets_one_process(capsys: pytest.CaptureFixture[str]) -> None:
+    """--goldset repeats: the corpus is scored once per gold-set inside one
+    process (one scorer, one embedding pass) — required for per-category
+    breakdowns over big adapted datasets (LOCOMO)."""
+    calibration = _ROOT / "benchmarks" / "retrieval" / "goldset_calibration.jsonl"
+    exit_code = main(
+        [
+            "--store",
+            str(_STORE),
+            "--goldset",
+            str(_GOLDSET),
+            "--goldset",
+            str(calibration),
+            "--backend",
+            "none",
+            "--json",
+        ]
+    )
+    assert exit_code == 0
+    lines = [
+        json.loads(line)
+        for line in capsys.readouterr().out.splitlines()
+        if line.strip().startswith("{")
+    ]
+    assert len(lines) == 2
+    assert lines[0]["goldset"].endswith("goldset.jsonl")
+    assert lines[0]["n_queries"] == 10
+    assert lines[1]["goldset"].endswith("goldset_calibration.jsonl")
+    assert lines[1]["n_queries"] == 5
+
+
 def test_text_output_has_metric_names(capsys: pytest.CaptureFixture[str]) -> None:
     exit_code = main(
         ["--store", str(_STORE), "--goldset", str(_GOLDSET), "--backend", "none"]

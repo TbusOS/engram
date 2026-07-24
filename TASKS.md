@@ -187,7 +187,7 @@ After M8, work shifts to P2 items from DESIGN §13.3: multi-machine sync daemon,
 
 | ID | Task | Status | Owner | Depends on | Notes |
 |----|------|--------|-------|------------|-------|
-| T-187 | LOCOMO + LongMemEval wrappers + README scoreboard | todo | | T-152 | `benchmarks/locomo/` + `benchmarks/longmemeval/`; reproducible scripts; README adds engram vs mem0 vs Letta vs Zep table second screen |
+| T-187 | LOCOMO + LongMemEval wrappers + README scoreboard | doing | | T-152 | [2026-07-24: both adapters shipped (`engram/benchmark/{locomo,longmemeval}.py` + dual review: 1 HIGH path-traversal via question_type fixed) and LOCOMO measured — 272 pooled session assets / 1,973 queries: BM25 ALL 0.827/0.898/0.735/0.761, fused 0.723/…/0.599 (long-transcript embedding dilution — chunk-level recall pinned as the fix for long docs; see BENCHMARKS.md). LongMemEval: adapter + oracle-split schema validation (500 q → 940 assets); `_s` haystack measurement pending (needs per-question protocol mode + chunked BM25 for 25k docs). Remaining for done: rerank rows (run in progress), README scoreboard with protocol-difference labeling] |
 
 #### Week 6-7 — Relevance to SOTA (提升 C1)
 

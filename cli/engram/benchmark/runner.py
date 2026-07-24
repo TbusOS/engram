@@ -82,7 +82,9 @@ def load_assets(store_dir: Path) -> list[Asset]:
 def load_goldset(goldset_path: Path) -> list[GoldQuery]:
     """Read a jsonl gold-set: one ``{query, relevant: [...], difficulty}`` per line."""
     queries: list[GoldQuery] = []
-    for raw in goldset_path.read_text(encoding="utf-8").splitlines():
+    # split("\n"), not splitlines(): json.dumps(ensure_ascii=False) leaves
+    # U+2028/U+2029 raw inside values, and splitlines() would break there.
+    for raw in goldset_path.read_text(encoding="utf-8").split("\n"):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue

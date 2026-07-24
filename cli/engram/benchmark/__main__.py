@@ -76,7 +76,14 @@ def main(argv: list[str] | None = None) -> int:
         description="Run the retrieval benchmark over a fixture store + gold-set.",
     )
     parser.add_argument("--store", required=True, type=Path, help="fixture store dir")
-    parser.add_argument("--goldset", required=True, type=Path, help="gold-set .jsonl")
+    parser.add_argument(
+        "--goldset",
+        required=True,
+        type=Path,
+        action="append",
+        help="gold-set .jsonl (repeatable: one scorer, one embedding pass, "
+        "one result line per gold-set — how per-category breakdowns run)",
+    )
     parser.add_argument(
         "--backend",
         choices=("none", "local"),
@@ -102,9 +109,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     args = parser.parse_args(argv)
 
-    if not args.goldset.is_file():
-        print(f"error: gold-set not found: {args.goldset}", file=sys.stderr)
-        return 2
+    for gold in args.goldset:
+        if not gold.is_file():
+            print(f"error: gold-set not found: {gold}", file=sys.stderr)
+            return 2
     if not (args.store / "local").is_dir():
         print(f"error: fixture store not found: {args.store}", file=sys.stderr)
         return 2
@@ -122,27 +130,30 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
-        report = run_retrieval_benchmark(args.store, args.goldset, fn, reranker)
+        for gold in args.goldset:
+            report = run_retrieval_benchmark(args.store, gold, fn, reranker)
+            if args.json:
+                payload = {
+                    "backend": args.backend,
+                    "embed_model": args.embed_model,
+                    "rerank": bool(args.rerank),
+                    "rerank_model": args.rerank_model,
+                    "goldset": str(gold),
+                }
+                payload.update(asdict(report))
+                # One compact line per gold-set: machine-splittable output
+                # however many gold-sets one process evaluates.
+                print(json.dumps(payload, ensure_ascii=False))
+            else:
+                rerank_note = " rerank=on" if args.rerank else ""
+                print(f"backend={args.backend}{rerank_note} goldset={gold} n={report.n_queries}")
+                print(f"recall@5  = {report.recall_at_5:.3f}")
+                print(f"recall@10 = {report.recall_at_10:.3f}")
+                print(f"MRR@10    = {report.mrr_at_10:.3f}")
+                print(f"nDCG@10   = {report.ndcg_at_10:.3f}")
     except (ImportError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-
-    if args.json:
-        payload = {
-            "backend": args.backend,
-            "embed_model": args.embed_model,
-            "rerank": bool(args.rerank),
-            "rerank_model": args.rerank_model,
-        }
-        payload.update(asdict(report))
-        print(json.dumps(payload, indent=2))
-    else:
-        rerank_note = " rerank=on" if args.rerank else ""
-        print(f"backend={args.backend}{rerank_note} n={report.n_queries}")
-        print(f"recall@5  = {report.recall_at_5:.3f}")
-        print(f"recall@10 = {report.recall_at_10:.3f}")
-        print(f"MRR@10    = {report.mrr_at_10:.3f}")
-        print(f"nDCG@10   = {report.ndcg_at_10:.3f}")
     return 0
 
 
