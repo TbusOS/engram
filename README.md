@@ -138,7 +138,17 @@ Next time repo B's LLM starts a session, it sees the pending message alongside i
 - **Git-friendly** — diffs are readable, teams share via `git push`
 - **Survives engram itself** — if this project vanished tomorrow, your store is still a legible set of markdown notes
 
-engram uses embeddings (locally, via `bge-reranker-v2-m3`) for the Relevance Gate, but embeddings are a **cache**, not the source of truth. The markdown files are always canonical.
+engram uses embeddings for the Relevance Gate — locally by default, via `jina-embeddings-v2-base-zh` plus the `bge-reranker-base` cross-encoder, both ONNX through fastembed, no torch — but embeddings are a **cache**, not the source of truth. The markdown files are always canonical, and `backend = "none"` runs the whole gate on BM25 with no model at all.
+
+## Retrieval quality (measured, not claimed)
+
+Every number below is reproducible with `python -m engram.benchmark`; the full tables, protocols and corrections log live in [`benchmarks/`](benchmarks/BENCHMARKS.md).
+
+On engram's own gold-set — 18 short curated memories, the kind of asset engram actually stores — the full stack lands at recall@5 **1.000** and MRR@10 **0.950**, up from BM25's 0.800 / 0.670. A ratchet test fails the build if a change drops below the frozen floor.
+
+On [LOCOMO](https://github.com/snap-research/locomo), an external long-conversation benchmark, plain BM25 still wins: MRR@10 **0.729** vs **0.591** fused and **0.694** fused + rerank (600-query stratified sample; the full 1,973-question run agrees within 0.007). LOCOMO assets are multi-thousand-token transcripts, and one embedding vector over a transcript covering dozens of topics dilutes, while the questions are name lookups BM25 nails. Reranking helps exactly where reasoning is needed (multi-hop MRR +0.112, temporal +0.055) and hurts where exact match already won (single-hop −0.096). The fix is one task we have not built yet — chunk-level retrieval — and it is on the board rather than in the marketing.
+
+Two caveats worth stating plainly: these are **retrieval-stage** metrics (did the gate surface the right assets), whereas published mem0 / Zep / Letta LOCOMO numbers are *answer accuracy* from a retrieve-generate-judge loop — different protocol, not directly comparable. And our LOCOMO store pools all 10 conversations into one store, which is harder than the official per-conversation protocol and closer to how a real engram store is used.
 
 ## Differentiators (at a glance)
 

@@ -113,8 +113,61 @@ named-entity factual lookups where BM25's exact term match excels.
 engram's real memories are short curated primers (where fused wins
 decisively, see above) — but this pins the actionable conclusion for
 long-document corpora: the vector channel needs **chunk-level recall**
-before it helps transcripts. Rerank rows land when the measurement run
-completes (cross-encoder over 1,973 x top-20 long docs is hours of CPU).
+before it helps transcripts.
+
+### LOCOMO + rerank (2026-07-25) — measured on a 600-query sample
+
+A cross-encoder pass over the whole gold-set is 1,973 x top-20 = 39,460
+forward passes per configuration, measured at 620 ms each on an 8-core
+laptop (threads 4 / 8 / default all land within 6% — ONNX stops scaling
+past 4 threads; batch_size 64 already covers top-20). Four configurations
+that way is ~27 CPU-hours, so these rows are a **stratified sample of 600
+of the 1,973 questions** (`--sample 600 --seed 20260725`), each category
+keeping its share, all four configurations scored on the identical subset.
+
+Sample fidelity, BM25 on 600 vs the full 1,973 above:
+0.828/0.904/0.729/0.757 vs 0.827/0.898/0.735/0.761 — every metric within
+0.007.
+
+| Config | recall@5 | recall@10 | MRR@10 | nDCG@10 |
+|---|---|---|---|---|
+| **BM25** | **0.828** | **0.904** | **0.729** | **0.757** |
+| BM25 + rerank | 0.755 | 0.844 | 0.702 | 0.718 |
+| fused (jina) | 0.716 | 0.838 | 0.591 | 0.635 |
+| fused + rerank | 0.741 | 0.818 | 0.694 | 0.706 |
+
+MRR@10 per category (n of the sample in brackets):
+
+| Category | BM25 | BM25+rerank | fused | fused+rerank | rerank effect |
+|---|---|---|---|---|---|
+| single-hop (255) | **0.789** | 0.693 | 0.620 | 0.684 | −0.096 |
+| multi-hop (85) | 0.561 | **0.673** | 0.566 | 0.649 | **+0.112** |
+| temporal (97) | 0.667 | **0.722** | 0.553 | 0.717 | **+0.055** |
+| open-domain (27) | **0.559** | 0.546 | 0.417 | 0.556 | −0.013 |
+| adversarial (136) | **0.801** | 0.750 | 0.615 | 0.749 | −0.051 |
+
+**Rerank splits by question type, and the split is the finding.** It is a
+clear win where ranking needs reasoning across a transcript (multi-hop MRR
++0.112, temporal +0.055, and it rescues fused's open-domain collapse
+0.417 → 0.556) and a clear loss where the answer is a proper-name exact
+match BM25 already ranked first (single-hop −0.096, adversarial −0.051).
+single-hop is 42.5% of the set, so the weighted total still favors plain
+BM25 — reported as measured, not as hoped.
+
+The mechanism is the same 512-token ceiling both semantic stages hit:
+`bge-reranker-base` truncates at 512 tokens while a LOCOMO session
+averages 3,456 characters (max 5,223), so the cross-encoder scores each
+session on roughly its first 60% and re-sorts a top-20 that BM25 had
+already ordered correctly for name lookups. Recall drops with rerank
+(0.904 → 0.844) for the same reason: reordering the top-20 block can push
+a correct doc past rank 5 or 10, and a reranker never adds recall.
+
+So the actionable conclusion is one task, not two: **chunk-level
+retrieval** — chunk long assets, embed and rerank chunks, score the asset
+by its best chunk. That fixes the diluted single vector and the 512-token
+rerank window at once. Neither engram default changes on this evidence:
+short curated primers (the committed gold-set, and what engram actually
+stores) still measure best with fused + rerank.
 
 ## Reading the baselines
 
