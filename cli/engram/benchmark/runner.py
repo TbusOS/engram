@@ -12,6 +12,7 @@ only difference is the gate's configured backend.
 from __future__ import annotations
 
 import json
+import random
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -42,6 +43,24 @@ class GoldQuery:
     query: str
     relevant: set[str]
     difficulty: str
+
+
+@dataclass(frozen=True)
+class QueryScore:
+    """One query's metrics, tagged with its gold-set category.
+
+    Scoring and aggregation are split so a single scoring pass can be
+    reported overall *and* per category. On the adapted datasets the
+    per-category gold-set files are strict subsets of the full one, so
+    scoring them as separate runs pays for every query twice — with a
+    cross-encoder in the loop that is hours of duplicate CPU.
+    """
+
+    difficulty: str
+    recall_at_5: float
+    recall_at_10: float
+    mrr_at_10: float
+    ndcg_at_10: float
 
 
 @dataclass(frozen=True)
@@ -125,32 +144,121 @@ def ranked_ids(
     return ids
 
 
+def score_queries(
+    assets: Sequence[Asset],
+    goldset: Sequence[GoldQuery],
+    vector_scores_fn: VectorScoresFn | None = None,
+    reranker: Reranker | None = None,
+    rerank_top_k: int = 20,
+) -> list[QueryScore]:
+    """Rank once per gold query and keep the per-query metrics."""
+    return [
+        _score_one(
+            gq, ranked_ids(assets, gq.query, vector_scores_fn, reranker, rerank_top_k)
+        )
+        for gq in goldset
+    ]
+
+
+def _score_one(gq: GoldQuery, ranked: Sequence[str]) -> QueryScore:
+    return QueryScore(
+        difficulty=gq.difficulty,
+        recall_at_5=recall_at_k(ranked, gq.relevant, 5),
+        recall_at_10=recall_at_k(ranked, gq.relevant, 10),
+        mrr_at_10=mrr_at_k(ranked, gq.relevant, 10),
+        ndcg_at_10=ndcg_at_k(ranked, gq.relevant, 10),
+    )
+
+
+def aggregate(scores: Sequence[QueryScore]) -> BenchmarkReport:
+    """Mean of the per-query metrics."""
+    n = len(scores)
+    if n == 0:
+        raise ValueError("no scored queries to aggregate")
+    return BenchmarkReport(
+        n_queries=n,
+        recall_at_5=sum(s.recall_at_5 for s in scores) / n,
+        recall_at_10=sum(s.recall_at_10 for s in scores) / n,
+        mrr_at_10=sum(s.mrr_at_10 for s in scores) / n,
+        ndcg_at_10=sum(s.ndcg_at_10 for s in scores) / n,
+    )
+
+
+def aggregate_by_difficulty(scores: Sequence[QueryScore]) -> dict[str, BenchmarkReport]:
+    """Per-category reports, category name order."""
+    grouped: dict[str, list[QueryScore]] = {}
+    for score in scores:
+        grouped.setdefault(score.difficulty, []).append(score)
+    return {name: aggregate(grouped[name]) for name in sorted(grouped)}
+
+
+def stratified_sample(
+    goldset: Sequence[GoldQuery], n: int, seed: int
+) -> list[GoldQuery]:
+    """Draw ``n`` queries, keeping each category's share of the gold-set.
+
+    Deterministic given ``seed`` (per-category streams, so adding a
+    category does not reshuffle the others) and returned in gold-set order
+    so two runs over the same sample are line-comparable. ``n`` at or above
+    the gold-set size returns the whole gold-set.
+    """
+    total = len(goldset)
+    if n >= total:
+        return list(goldset)
+
+    positions: dict[str, list[int]] = {}
+    for i, gq in enumerate(goldset):
+        positions.setdefault(gq.difficulty, []).append(i)
+
+    names = sorted(positions)
+    exact = {name: len(positions[name]) * n / total for name in names}
+    quota = {name: int(exact[name]) for name in names}
+    # Largest-remainder: hand the rounding shortfall to the categories cut
+    # hardest by truncation, so the quotas sum to exactly n.
+    shortfall = n - sum(quota.values())
+    for name in sorted(names, key=lambda k: (-(exact[k] % 1.0), k))[:shortfall]:
+        quota = {**quota, name: quota[name] + 1}
+
+    chosen = [
+        i
+        for name in names
+        for i in random.Random(f"{seed}:{name}").sample(positions[name], quota[name])
+    ]
+    return [goldset[i] for i in sorted(chosen)]
+
+
 def run_retrieval_benchmark(
     store_dir: Path,
     goldset_path: Path,
     vector_scores_fn: VectorScoresFn | None = None,
     reranker: Reranker | None = None,
     rerank_top_k: int = 20,
+    sample: int | None = None,
+    seed: int = 0,
 ) -> BenchmarkReport:
     """Score the current Relevance Gate over the gold-set; averaged metrics."""
+    overall, _ = run_retrieval_benchmark_grouped(
+        store_dir, goldset_path, vector_scores_fn, reranker, rerank_top_k, sample, seed
+    )
+    return overall
+
+
+def run_retrieval_benchmark_grouped(
+    store_dir: Path,
+    goldset_path: Path,
+    vector_scores_fn: VectorScoresFn | None = None,
+    reranker: Reranker | None = None,
+    rerank_top_k: int = 20,
+    sample: int | None = None,
+    seed: int = 0,
+) -> tuple[BenchmarkReport, dict[str, BenchmarkReport]]:
+    """One scoring pass, reported overall and per gold-set category."""
     assets = load_assets(store_dir)
     goldset = load_goldset(goldset_path)
     if not goldset:
         raise ValueError(f"empty gold-set: {goldset_path}")
+    if sample is not None:
+        goldset = stratified_sample(goldset, sample, seed)
 
-    totals = {"r5": 0.0, "r10": 0.0, "mrr": 0.0, "ndcg": 0.0}
-    for gq in goldset:
-        ranked = ranked_ids(assets, gq.query, vector_scores_fn, reranker, rerank_top_k)
-        totals["r5"] += recall_at_k(ranked, gq.relevant, 5)
-        totals["r10"] += recall_at_k(ranked, gq.relevant, 10)
-        totals["mrr"] += mrr_at_k(ranked, gq.relevant, 10)
-        totals["ndcg"] += ndcg_at_k(ranked, gq.relevant, 10)
-
-    n = len(goldset)
-    return BenchmarkReport(
-        n_queries=n,
-        recall_at_5=totals["r5"] / n,
-        recall_at_10=totals["r10"] / n,
-        mrr_at_10=totals["mrr"] / n,
-        ndcg_at_10=totals["ndcg"] / n,
-    )
+    scores = score_queries(assets, goldset, vector_scores_fn, reranker, rerank_top_k)
+    return aggregate(scores), aggregate_by_difficulty(scores)

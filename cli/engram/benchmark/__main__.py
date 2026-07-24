@@ -22,7 +22,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from engram.benchmark.runner import VectorScoresFn, run_retrieval_benchmark
+from engram.benchmark.runner import VectorScoresFn, run_retrieval_benchmark_grouped
 from engram.relevance.semantic.base import Reranker
 
 if TYPE_CHECKING:
@@ -106,9 +106,32 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="cross-encoder model for --rerank (default: the config default)",
     )
+    parser.add_argument(
+        "--by-difficulty",
+        action="store_true",
+        help="also report per gold-set category from the same scoring pass "
+        "(use instead of passing category gold-sets that are subsets of the "
+        "full one — those rank, and rerank, every query twice)",
+    )
+    parser.add_argument(
+        "--sample",
+        type=int,
+        default=None,
+        help="score a stratified sample of N queries instead of the whole "
+        "gold-set (bounds an expensive rerank run; report N and --seed)",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=0,
+        help="sampling seed, so a published sampled number is reproducible",
+    )
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     args = parser.parse_args(argv)
 
+    if args.sample is not None and args.sample < 1:
+        print("error: --sample must be >= 1", file=sys.stderr)
+        return 2
     for gold in args.goldset:
         if not gold.is_file():
             print(f"error: gold-set not found: {gold}", file=sys.stderr)
@@ -131,26 +154,40 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 2
         for gold in args.goldset:
-            report = run_retrieval_benchmark(args.store, gold, fn, reranker)
-            if args.json:
-                payload = {
-                    "backend": args.backend,
-                    "embed_model": args.embed_model,
-                    "rerank": bool(args.rerank),
-                    "rerank_model": args.rerank_model,
-                    "goldset": str(gold),
-                }
-                payload.update(asdict(report))
-                # One compact line per gold-set: machine-splittable output
-                # however many gold-sets one process evaluates.
-                print(json.dumps(payload, ensure_ascii=False))
-            else:
-                rerank_note = " rerank=on" if args.rerank else ""
-                print(f"backend={args.backend}{rerank_note} goldset={gold} n={report.n_queries}")
-                print(f"recall@5  = {report.recall_at_5:.3f}")
-                print(f"recall@10 = {report.recall_at_10:.3f}")
-                print(f"MRR@10    = {report.mrr_at_10:.3f}")
-                print(f"nDCG@10   = {report.ndcg_at_10:.3f}")
+            overall, by_difficulty = run_retrieval_benchmark_grouped(
+                args.store, gold, fn, reranker, sample=args.sample, seed=args.seed
+            )
+            rows = [("ALL", overall)]
+            if args.by_difficulty:
+                rows.extend(by_difficulty.items())
+            for name, report in rows:
+                if args.json:
+                    payload = {
+                        "backend": args.backend,
+                        "embed_model": args.embed_model,
+                        "rerank": bool(args.rerank),
+                        "rerank_model": args.rerank_model,
+                        "goldset": str(gold),
+                        "sample": args.sample,
+                        "seed": args.seed,
+                    }
+                    if args.by_difficulty:
+                        payload["difficulty"] = name
+                    payload.update(asdict(report))
+                    # One compact line per report: machine-splittable output
+                    # however many gold-sets one process evaluates.
+                    print(json.dumps(payload, ensure_ascii=False))
+                else:
+                    rerank_note = " rerank=on" if args.rerank else ""
+                    category = f" difficulty={name}" if args.by_difficulty else ""
+                    print(
+                        f"backend={args.backend}{rerank_note} goldset={gold}"
+                        f"{category} n={report.n_queries}"
+                    )
+                    print(f"recall@5  = {report.recall_at_5:.3f}")
+                    print(f"recall@10 = {report.recall_at_10:.3f}")
+                    print(f"MRR@10    = {report.mrr_at_10:.3f}")
+                    print(f"nDCG@10   = {report.ndcg_at_10:.3f}")
     except (ImportError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

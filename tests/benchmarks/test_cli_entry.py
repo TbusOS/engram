@@ -181,3 +181,76 @@ def test_local_backend_without_fastembed_fails_actionably(
     )
     assert exit_code == 2
     assert "engram[ml]" in capsys.readouterr().err
+
+
+def test_by_difficulty_emits_one_line_per_category_plus_all(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """--by-difficulty replaces per-category gold-set files: one scoring pass,
+    an ALL line plus one line per category."""
+    exit_code = main(
+        [
+            "--store",
+            str(_STORE),
+            "--goldset",
+            str(_GOLDSET),
+            "--backend",
+            "none",
+            "--by-difficulty",
+            "--json",
+        ]
+    )
+    assert exit_code == 0
+    lines = [
+        json.loads(line)
+        for line in capsys.readouterr().out.splitlines()
+        if line.strip().startswith("{")
+    ]
+    assert [row["difficulty"] for row in lines] == ["ALL", "easy", "hard"]
+    assert lines[0]["n_queries"] == 10
+    assert sum(row["n_queries"] for row in lines[1:]) == 10
+    assert lines[0]["recall_at_5"] == pytest.approx(0.800, abs=1e-3)
+
+
+def test_sample_draws_a_reproducible_subset(capsys: pytest.CaptureFixture[str]) -> None:
+    """--sample bounds an expensive rerank run; --seed makes the published
+    number reproducible, and both land in the JSON payload so a result line
+    says which subset it measured."""
+    argv = [
+        "--store",
+        str(_STORE),
+        "--goldset",
+        str(_GOLDSET),
+        "--backend",
+        "none",
+        "--sample",
+        "5",
+        "--seed",
+        "7",
+        "--json",
+    ]
+    assert main(argv) == 0
+    first = json.loads(capsys.readouterr().out)
+    assert first["n_queries"] == 5
+    assert first["sample"] == 5
+    assert first["seed"] == 7
+
+    assert main(argv) == 0
+    assert json.loads(capsys.readouterr().out) == first
+
+
+def test_sample_rejects_non_positive(capsys: pytest.CaptureFixture[str]) -> None:
+    exit_code = main(
+        [
+            "--store",
+            str(_STORE),
+            "--goldset",
+            str(_GOLDSET),
+            "--backend",
+            "none",
+            "--sample",
+            "0",
+        ]
+    )
+    assert exit_code == 2
+    assert "sample" in capsys.readouterr().err
