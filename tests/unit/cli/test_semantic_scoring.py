@@ -605,16 +605,19 @@ def test_reranker_disabled_by_config_returns_none_without_building() -> None:
     assert scorer.reranker() is None
 
 
-def test_reranker_wrapper_caps_overlong_docs() -> None:
+def test_reranker_wrapper_caps_overlong_docs_with_chunking_off() -> None:
     """Each doc is capped before it reaches the cross-encoder: the ONNX
     tokenizer does O(len) work on the full string before its 512-token
     truncation, so an oversized body must not buy per-query CPU on the
-    long-running servers (security review M1)."""
-    from engram.relevance.semantic.scoring import DOC_RERANK_MAX_CHARS
+    long-running servers (security review M1). This is the guard's own cap,
+    which still governs when chunking is disabled and under the remote
+    backend."""
+    from engram.relevance.semantic.reranking import DOC_RERANK_MAX_CHARS
 
     inner = RecordingReranker()
     scorer = SemanticScorer(
-        SemanticConfig(backend="local"), reranker_factory=lambda cfg: inner
+        SemanticConfig(backend="local", chunk_enabled=False),
+        reranker_factory=lambda cfg: inner,
     )
     reranker = scorer.reranker()
     assert reranker is not None
@@ -622,6 +625,25 @@ def test_reranker_wrapper_caps_overlong_docs() -> None:
     sent_docs = inner.calls[0][1]
     assert len(sent_docs[0]) == DOC_RERANK_MAX_CHARS
     assert sent_docs[1] == "short"
+
+
+def test_reranker_bounds_an_oversized_body_by_chunk_caps() -> None:
+    """With chunking on (the default), an oversized body reaches the model as
+    a bounded number of bounded chunks — the same protection, now without
+    throwing the body's tail away."""
+    inner = RecordingReranker()
+    config = SemanticConfig(backend="local")
+    scorer = SemanticScorer(config, reranker_factory=lambda cfg: inner)
+    reranker = scorer.reranker()
+    assert reranker is not None
+
+    scores = reranker.rerank("alpha", ["x" * 200_000, "short"])
+
+    assert len(scores) == 2
+    sent = inner.calls[0][1]
+    assert len(sent) <= config.rerank_max_chunks_per_doc + 1
+    for chunk in sent:
+        assert len(chunk.encode("utf-8")) <= config.chunk_max_bytes
 
 
 def test_reranker_wrapper_logs_inference_failure_once_and_reraises(
@@ -643,3 +665,120 @@ def test_reranker_wrapper_logs_inference_failure_once_and_reraises(
             reranker.rerank("alpha", ["doc"])
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1
+
+
+# --- chunk-level retrieval (T-215) ---------------------------------------
+
+
+def _chunk_config(**kw: object) -> SemanticConfig:
+    """Small byte budgets so tests can build a multi-chunk body in a line."""
+    base: dict[str, object] = {
+        "backend": "local",
+        "embed_cache_enabled": False,
+        "chunk_enabled": True,
+        "chunk_max_bytes": 300,
+        "chunk_overlap_bytes": 0,
+        "chunk_min_body_bytes": 300,
+    }
+    return SemanticConfig(**{**base, **kw})  # type: ignore[arg-type]
+
+
+def test_asset_score_is_its_best_chunk() -> None:
+    """A long body whose relevant paragraph is buried must score on that
+    paragraph, not on the whole-body average — the dilution T-215 fixes."""
+    # Each block is its own chunk at chunk_max_bytes=300: four 200-byte beta
+    # paragraphs, then a 240-byte alpha paragraph that packs alone.
+    filler = "\n\n".join("beta " * 40 for _ in range(4))
+    buried = f"{filler}\n\n{'alpha ' * 40}"
+    diluted = SemanticScorer(
+        _chunk_config(chunk_enabled=False), embedder_factory=lambda _c: VocabEmbedder()
+    ).vector_scores("alpha", [_asset("local/long", buried)])
+    chunked = SemanticScorer(
+        _chunk_config(), embedder_factory=lambda _c: VocabEmbedder()
+    ).vector_scores("alpha", [_asset("local/long", buried)])
+
+    assert chunked["local/long"] > diluted["local/long"]
+    assert chunked["local/long"] == pytest.approx(1.0)
+
+
+def test_short_bodies_are_scored_exactly_as_before() -> None:
+    """Bodies under the threshold take the single-chunk path, so the frozen
+    gold-set floors stay reproducible with chunking on by default."""
+    assets = [_asset("local/a", "alpha beta"), _asset("local/b", "gamma")]
+    on = SemanticScorer(
+        _chunk_config(), embedder_factory=lambda _c: VocabEmbedder()
+    ).vector_scores("alpha", assets)
+    off = SemanticScorer(
+        _chunk_config(chunk_enabled=False), embedder_factory=lambda _c: VocabEmbedder()
+    ).vector_scores("alpha", assets)
+    assert on == off
+
+
+def test_unchanged_body_is_not_re_embedded_across_queries() -> None:
+    embedder = VocabEmbedder()
+    scorer = SemanticScorer(_chunk_config(), embedder_factory=lambda _c: embedder)
+    body = "\n\n".join(["alpha " * 40, "beta " * 40, "gamma " * 40])
+    assets = [_asset("local/long", body)]
+
+    scorer.vector_scores("alpha", assets)
+    first_texts = sum(len(c) for c in embedder.calls)
+    scorer.vector_scores("beta", assets)
+    second_texts = sum(len(c) for c in embedder.calls) - first_texts
+
+    assert first_texts > 2  # query + several chunks
+    assert second_texts == 1  # the query only
+
+
+def test_editing_one_paragraph_re_embeds_only_the_changed_chunks() -> None:
+    """Chunk boundaries are deterministic and the cache is content-keyed, so
+    editing a long article costs one chunk, not the whole body."""
+    embedder = VocabEmbedder()
+    scorer = SemanticScorer(_chunk_config(), embedder_factory=lambda _c: embedder)
+    paragraphs = ["alpha " * 40, "beta " * 40, "gamma " * 40]
+    scorer.vector_scores("alpha", [_asset("local/long", "\n\n".join(paragraphs))])
+    baseline = sum(len(c) for c in embedder.calls)
+
+    edited = "\n\n".join([paragraphs[0], "beta beta rewritten", paragraphs[2]])
+    scorer.vector_scores("alpha", [_asset("local/long", edited)])
+    after = sum(len(c) for c in embedder.calls) - baseline
+
+    assert after == 2  # the query + the one rewritten chunk
+
+
+def test_persistent_cache_is_keyed_per_chunk(tmp_path: Path) -> None:
+    """Two assets that share a paragraph share its cached chunk vector."""
+    from engram.relevance.semantic.cache import EmbeddingCache
+
+    cache = EmbeddingCache(tmp_path / "emb.db")
+    embedder = VocabEmbedder()
+    shared = "alpha " * 40
+    config = _chunk_config(embed_cache_enabled=True)
+    first = SemanticScorer(
+        config, embedder_factory=lambda _c: embedder, embedding_cache=cache
+    )
+    first.vector_scores("alpha", [_asset("local/a", f"{shared}\n\n{'beta ' * 40}")])
+    baseline = sum(len(c) for c in embedder.calls)
+
+    second = SemanticScorer(
+        config, embedder_factory=lambda _c: embedder, embedding_cache=cache
+    )
+    second.vector_scores("alpha", [_asset("local/b", f"{shared}\n\n{'gamma ' * 40}")])
+    after = sum(len(c) for c in embedder.calls) - baseline
+
+    # query + the one chunk this asset does not share with the first.
+    assert after == 2
+
+
+def test_reranker_is_chunk_aware_when_chunking_is_on() -> None:
+    from engram.relevance.semantic.reranking import ChunkedReranker
+
+    class _Stub:
+        def rerank(self, query: str, docs: list[str]) -> list[float]:
+            return [1.0] * len(docs)
+
+    scorer = SemanticScorer(
+        _chunk_config(),
+        embedder_factory=lambda _c: VocabEmbedder(),
+        reranker_factory=lambda _c: _Stub(),
+    )
+    assert isinstance(scorer.reranker(), ChunkedReranker)

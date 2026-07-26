@@ -18,7 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -29,29 +29,67 @@ if TYPE_CHECKING:
     from engram.relevance.semantic.config import SemanticConfig
 
 
-def _scorer_config(backend: str, embed_model: str | None) -> SemanticConfig:
-    """Benchmark scorer config: the persistent embedding cache is disabled
-    so measurements come from the model, not whatever a previous run left
-    in ~/.engram/cache (hermetic harness, same reason the ratchet pins
-    fastembed)."""
+def _scorer_config(
+    backend: str,
+    embed_model: str | None,
+    *,
+    chunk_enabled: bool = True,
+    chunk_max_bytes: int | None = None,
+) -> SemanticConfig:
+    """Benchmark scorer config.
+
+    The persistent embedding cache is disabled so measurements come from the
+    model, not whatever a previous run left in ~/.engram/cache (hermetic
+    harness, same reason the ratchet pins fastembed). The chunk knobs (T-215)
+    are exposed so the size sweep in the design's measurement plan runs
+    through the same code path production uses.
+    """
     from engram.relevance.semantic.config import SemanticConfig
 
+    kwargs: dict[str, object] = {
+        "backend": backend,
+        "embed_cache_enabled": False,
+        "chunk_enabled": chunk_enabled,
+    }
     if embed_model:
-        return SemanticConfig(
-            backend=backend, embed_model=embed_model, embed_cache_enabled=False
-        )
-    return SemanticConfig(backend=backend, embed_cache_enabled=False)
+        kwargs["embed_model"] = embed_model
+    if chunk_max_bytes is not None:
+        kwargs["chunk_max_bytes"] = chunk_max_bytes
+        # Overlap and the split threshold follow the chunk size, so a sweep
+        # varies one dimension instead of three.
+        kwargs["chunk_overlap_bytes"] = chunk_max_bytes // 8
+        kwargs["chunk_min_body_bytes"] = chunk_max_bytes
+    return SemanticConfig(**kwargs)  # type: ignore[arg-type]
 
 
-def _build_scorer_fn(backend: str, embed_model: str | None) -> VectorScoresFn | None:
+def _build_scorer_fn(
+    backend: str,
+    embed_model: str | None,
+    *,
+    chunk_enabled: bool = True,
+    chunk_max_bytes: int | None = None,
+) -> VectorScoresFn | None:
     if backend == "none":
         return None
     from engram.relevance.semantic.scoring import SemanticScorer
 
-    return SemanticScorer(_scorer_config(backend, embed_model)).vector_scores
+    return SemanticScorer(
+        _scorer_config(
+            backend,
+            embed_model,
+            chunk_enabled=chunk_enabled,
+            chunk_max_bytes=chunk_max_bytes,
+        )
+    ).vector_scores
 
 
-def _build_reranker(enabled: bool, rerank_model: str | None) -> Reranker | None:
+def _build_reranker(
+    enabled: bool,
+    rerank_model: str | None,
+    *,
+    chunk_enabled: bool = True,
+    chunk_max_bytes: int | None = None,
+) -> Reranker | None:
     """Build the local cross-encoder for ``--rerank``.
 
     Independent of ``--backend`` so the harness can isolate the rerank
@@ -60,13 +98,16 @@ def _build_reranker(enabled: bool, rerank_model: str | None) -> Reranker | None:
     """
     if not enabled:
         return None
-    from engram.relevance.semantic.config import SemanticConfig
     from engram.relevance.semantic.scoring import SemanticScorer
 
+    cfg = _scorer_config(
+        "local",
+        None,
+        chunk_enabled=chunk_enabled,
+        chunk_max_bytes=chunk_max_bytes,
+    )
     if rerank_model:
-        cfg = SemanticConfig(backend="local", rerank_model=rerank_model)
-    else:
-        cfg = SemanticConfig(backend="local")
+        cfg = replace(cfg, rerank_model=rerank_model)
     return SemanticScorer(cfg).reranker()
 
 
@@ -126,6 +167,19 @@ def main(argv: list[str] | None = None) -> int:
         default=0,
         help="sampling seed, so a published sampled number is reproducible",
     )
+    parser.add_argument(
+        "--no-chunk",
+        action="store_true",
+        help="disable chunk-level retrieval (T-215) — the pre-chunking "
+        "single-vector, head-only-rerank path, for measuring the delta",
+    )
+    parser.add_argument(
+        "--chunk-max-bytes",
+        type=int,
+        default=None,
+        help="chunk size in bytes; overlap (1/8) and the split threshold "
+        "follow it, so a sweep varies one dimension",
+    )
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     args = parser.parse_args(argv)
 
@@ -141,8 +195,19 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
-        fn = _build_scorer_fn(args.backend, args.embed_model)
-        reranker = _build_reranker(args.rerank, args.rerank_model)
+        chunk_enabled = not args.no_chunk
+        fn = _build_scorer_fn(
+            args.backend,
+            args.embed_model,
+            chunk_enabled=chunk_enabled,
+            chunk_max_bytes=args.chunk_max_bytes,
+        )
+        reranker = _build_reranker(
+            args.rerank,
+            args.rerank_model,
+            chunk_enabled=chunk_enabled,
+            chunk_max_bytes=args.chunk_max_bytes,
+        )
         if args.rerank and reranker is None:
             # The scorer degrades a non-ImportError build crash to None; for
             # retrieval that is the right call, but the harness must not
@@ -170,6 +235,8 @@ def main(argv: list[str] | None = None) -> int:
                         "goldset": str(gold),
                         "sample": args.sample,
                         "seed": args.seed,
+                        "chunk": chunk_enabled,
+                        "chunk_max_bytes": args.chunk_max_bytes,
                     }
                     if args.by_difficulty:
                         payload["difficulty"] = name
