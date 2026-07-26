@@ -87,9 +87,9 @@ Budgets are **bytes**, using the repo's single token estimator
 under UTF-8 — Latin text runs about 4 bytes per token, CJK about 3 bytes
 per character at well under one token per byte — so one byte budget keeps
 both languages under the models' 512-token limit with room for the query in
-the cross-encoder pair. Defaults: `max_bytes = 1536` (≈384 estimated
-tokens), `overlap_bytes = 192`, `min_body_bytes = 2048` (≈512 tokens: below
-that the model already sees the whole body, so chunking cannot help).
+the cross-encoder pair. Defaults, after the §11 sweep: `max_bytes = 512`, `overlap_bytes = 64`,
+`min_body_bytes = 2048` (≈512 tokens: below that the model already sees the
+whole body, so chunking cannot help).
 
 ## 6. Scoring and caching
 
@@ -135,8 +135,8 @@ a bounded run that looks complete is the failure mode to avoid.
 | Key | Default | Validation |
 |---|---|---|
 | `chunk_enabled` | `true` | bool |
-| `chunk_max_bytes` | `1536` | int, 256..65536 |
-| `chunk_overlap_bytes` | `192` | int, 0..`chunk_max_bytes // 2` |
+| `chunk_max_bytes` | `512` | int, 256..65536 |
+| `chunk_overlap_bytes` | `64` | int, 0..`chunk_max_bytes // 2` |
 | `chunk_min_body_bytes` | `2048` | int, >= `chunk_max_bytes` |
 | `rerank_max_chunks_per_doc` | `8` | int, 1..64 |
 | `rerank_max_chunks_total` | `200` | int, >= `rerank_max_chunks_per_doc`, <= 4096 |
@@ -222,9 +222,14 @@ set stays a measurement, not a gate).
 
 ## 13. Open questions
 
-- The default `chunk_max_bytes` is 1536 pending step 3 of the measurement
-  plan; if 1024 or 2560 measures better, the default follows the data and
-  this section records the change.
+- ~~The default `chunk_max_bytes` is 1536 pending step 3~~ **Settled
+  2026-07-26**: the sweep (384/512/768/1024/1536/2560 on the LOCOMO
+  600-query sample) put 384 and 512 in a tie inside the sampling interval
+  and 1536+ clearly behind, so the default is **512 bytes** with 64-byte
+  overlap — the cheaper of the two tied sizes at 28% fewer chunks per
+  asset. `chunk_min_body_bytes` stays 2048, decoupled from the chunk size,
+  because that is where the models stop seeing a whole body. Numbers in
+  `benchmarks/BENCHMARKS.md`.
 - LOCOMO's BM25 tokenizer is `[a-z0-9]+`, so Chinese bodies get no lexical
   channel at all. Out of scope here, but it belongs on the board as its own
   task rather than being folded into chunking.

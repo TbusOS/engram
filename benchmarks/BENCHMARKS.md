@@ -169,6 +169,45 @@ rerank window at once. Neither engram default changes on this evidence:
 short curated primers (the committed gold-set, and what engram actually
 stores) still measure best with fused + rerank.
 
+### Chunk-level retrieval (2026-07-26, T-215) — the deficit was the chunking
+
+Same 600-query sample, same store, vector channel only (no cross-encoder).
+`chunk N` is `--chunk-max-bytes N` with overlap at one eighth; "chunks"
+is the mean number of chunks an asset splits into.
+
+| Config | recall@5 | recall@10 | MRR@10 | nDCG@10 | chunks/asset |
+|---|---|---|---|---|---|
+| BM25 (no chunking involved) | 0.828 | 0.904 | **0.729** | 0.757 | — |
+| fused, no chunking | 0.716 | 0.838 | 0.591 | 0.635 | 1.0 |
+| fused, chunk 384 | **0.834** | **0.923** | 0.722 | **0.759** | 10.0 |
+| **fused, chunk 512 (default)** | 0.832 | 0.915 | 0.727 | 0.758 | 7.2 |
+| fused, chunk 768 | 0.823 | 0.917 | 0.711 | 0.745 | 4.8 |
+| fused, chunk 1024 | 0.823 | 0.909 | 0.715 | 0.745 | 3.6 |
+| fused, chunk 1536 | 0.794 | 0.892 | 0.662 | 0.702 | 2.5 |
+| fused, chunk 2560 | 0.789 | 0.888 | 0.664 | 0.701 | 1.6 |
+
+**The vector channel does not lose on long transcripts — the whole-asset
+embedding did.** Chunked at 512 bytes the fused channel matches BM25 on
+precision (MRR 0.727 vs 0.729, nDCG 0.758 vs 0.757) and beats it on recall
+(recall@10 0.915 vs 0.904, recall@5 0.832 vs 0.828), against 0.591 MRR for
+the same channel one day earlier. Per category (MRR@10) it wins multi-hop
+0.603 vs 0.561, temporal 0.709 vs 0.667 and open-domain 0.586 vs 0.559,
+and still trails on the proper-name lookups: single-hop 0.773 vs 0.789,
+adversarial 0.759 vs 0.801.
+
+The default is 512 because 384 and 512 are tied — every gap between them
+is 0.008 or less, inside the sampling interval — and 512 needs 28% fewer
+chunks per asset. 1536 and up are decisively worse, which is exactly why
+the first guess (1536) was measured instead of shipped.
+
+`chunk_min_body_bytes` stays 2048 and is deliberately *not* tied to the
+chunk size: 2048 bytes is where the models stop seeing a whole body, and
+nothing measured says a shorter primer gains from being split. The
+committed gold-sets (bodies at most 432 bytes) reproduce their frozen
+floors exactly with chunking on — fused 0.900/1.000/0.781/0.833, full
+stack 1.000/1.000/0.950/0.963 — so this change is inert for short assets
+by construction, not by luck.
+
 ## Reading the baselines
 
 **Relevance** — BM25 misses the two zero-overlap paraphrase queries entirely
