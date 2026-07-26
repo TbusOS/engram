@@ -113,7 +113,8 @@ def test_rerank_build_degrade_fails_loudly_not_silently(
     harness must exit 2, not publish embed-only numbers labeled rerank=true
     (review LOW: the CI floor would gate a lie)."""
     monkeypatch.setattr(
-        "engram.benchmark.__main__._build_reranker", lambda enabled, model: None
+        "engram.benchmark.__main__._build_reranker",
+        lambda enabled, model, **kw: None
     )
     exit_code = main(
         [

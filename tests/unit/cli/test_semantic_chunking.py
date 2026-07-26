@@ -118,3 +118,17 @@ def test_rejects_impossible_budgets() -> None:
         chunk_body("body", max_bytes=0, overlap_bytes=0, min_body_bytes=0)
     with pytest.raises(ValueError):
         chunk_body("body", max_bytes=100, overlap_bytes=100, min_body_bytes=0)
+
+
+def test_defaults_are_the_measured_selection() -> None:
+    """The chunk defaults follow the 2026-07-26 LOCOMO sweep, not taste: 512
+    bytes tied with 384 on every metric at 28% fewer chunks, and beat 1536+
+    decisively. The split threshold stays at the models' window (2048) — no
+    measurement says a shorter primer gains from being split."""
+    from engram.relevance.semantic.config import SemanticConfig
+
+    config = SemanticConfig()
+    assert config.chunk_enabled is True
+    assert config.chunk_max_bytes == 512
+    assert config.chunk_overlap_bytes == 64
+    assert config.chunk_min_body_bytes == 2048

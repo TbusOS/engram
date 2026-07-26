@@ -48,9 +48,15 @@ class SemanticConfig:
     # its head only (measured on LOCOMO, benchmarks/BENCHMARKS.md). Bodies at or
     # under chunk_min_body_bytes take the single-chunk path — identical
     # behavior, which is what keeps the frozen gold-set floors reproducible.
+    # 512 bytes measured best on LOCOMO (2026-07-26 sweep, benchmarks/
+    # BENCHMARKS.md): tied with 384 on every metric and 28% cheaper in chunks
+    # per asset, clearly ahead of 1536+. The split threshold is deliberately
+    # NOT tied to the chunk size — 2048 bytes is where the models stop seeing
+    # the whole body, and nothing measured says a shorter primer gains from
+    # being split.
     chunk_enabled: bool = True
-    chunk_max_bytes: int = 1536
-    chunk_overlap_bytes: int = 192
+    chunk_max_bytes: int = 512
+    chunk_overlap_bytes: int = 64
     chunk_min_body_bytes: int = 2048
     # Every chunk is one cross-encoder inference; these two caps keep a long
     # asset from pinning a long-running server's CPU.
@@ -90,14 +96,14 @@ def _parse_chunk_knobs(raw: dict[str, Any]) -> dict[str, Any]:
     already fits the model, and the two rerank caps bound cross-encoder
     inferences per query.
     """
-    max_bytes = int(raw.get("chunk_max_bytes", 1536))
+    max_bytes = int(raw.get("chunk_max_bytes", 512))
     if not CHUNK_MIN_BYTES <= max_bytes <= CHUNK_MAX_BYTES:
         raise ValueError(
             f"[relevance.semantic] chunk_max_bytes must be in "
             f"{CHUNK_MIN_BYTES}..{CHUNK_MAX_BYTES}, got {max_bytes}"
         )
 
-    overlap = int(raw.get("chunk_overlap_bytes", 192))
+    overlap = int(raw.get("chunk_overlap_bytes", 64))
     if overlap < 0 or overlap * 2 > max_bytes:
         raise ValueError(
             f"[relevance.semantic] chunk_overlap_bytes must be in "
