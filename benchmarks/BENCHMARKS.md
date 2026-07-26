@@ -208,6 +208,52 @@ floors exactly with chunking on — fused 0.900/1.000/0.781/0.833, full
 stack 1.000/1.000/0.950/0.963 — so this change is inert for short assets
 by construction, not by luck.
 
+### Chunked rerank (2026-07-27) — the rerank regressions were truncation
+
+A chunked rerank pass costs ~132 cross-encoder inferences per query (20
+docs x 6.6 chunks after the per-doc cap) at a measured 620 ms each, so
+this run uses a **300-query stratified sample, seed 20260726**, with every
+arm scored on the identical subset and the shipped defaults (512-byte
+chunks, 8 chunks per doc, 200 per query).
+
+| Config | recall@5 | recall@10 | MRR@10 | nDCG@10 |
+|---|---|---|---|---|
+| BM25 | 0.816 | 0.893 | 0.735 | 0.754 |
+| fused, no chunking | 0.741 | 0.849 | 0.640 | 0.673 |
+| fused, chunked | 0.837 | 0.899 | 0.736 | 0.757 |
+| BM25 + rerank, chunked | **0.840** | 0.897 | **0.791** | **0.798** |
+| **fused + rerank, chunked (the default stack)** | 0.832 | **0.903** | 0.787 | 0.795 |
+
+MRR@10 per category, against BM25 on the same sample, with the
+whole-asset rerank delta from 2026-07-25 for contrast:
+
+| Category | BM25 | + rerank, chunked | delta | delta, whole-asset rerank |
+|---|---|---|---|---|
+| single-hop (128) | 0.788 | 0.831 | **+0.043** | −0.096 |
+| adversarial (68) | 0.769 | 0.860 | **+0.091** | −0.051 |
+| multi-hop (42) | 0.577 | 0.662 | **+0.085** | +0.112 |
+| temporal (49) | 0.744 | 0.777 | **+0.033** | +0.055 |
+| open-domain (13) | 0.504 | 0.509 | +0.005 | −0.013 |
+
+**Rerank is now positive in every category.** The two regressions that
+made whole-asset rerank a net loss — proper-name lookups where BM25 was
+already right — reverse to solid gains once the cross-encoder reads whole
+passages instead of the first 512 tokens of a transcript. Nothing about
+the model changed; only what it was allowed to see.
+
+The full default stack on LOCOMO now beats BM25 on every aggregate
+metric: recall@5 0.832 vs 0.816, recall@10 0.903 vs 0.893, MRR 0.787 vs
+0.735, nDCG 0.795 vs 0.754.
+
+Two honest caveats. The vector channel adds little on top of a chunked
+rerank here (BM25 + rerank and fused + rerank are within 0.004 MRR of each
+other; fused's edge is recall@10, 0.903 vs 0.897) — on this corpus the
+cross-encoder is doing most of the ranking work. And the whole-asset
+rerank rows come from the 600-query 20260725 sample while these come from
+the 300-query 20260726 one; the shared BM25 anchor differs by 0.006 MRR
+between the two, which is the scale of cross-sample noise to keep in mind
+when reading the delta column.
+
 ## Reading the baselines
 
 **Relevance** — BM25 misses the two zero-overlap paraphrase queries entirely
