@@ -57,7 +57,7 @@ edited.
 | File | Role |
 |---|---|
 | `chunking.py` (new) | `chunk_body(body, *, max_bytes, overlap_bytes, min_body_bytes) -> list[str]` — pure, deterministic, stdlib |
-| `reranking.py` (new) | `_GuardedReranker` moved out of `scoring.py`, plus `ChunkedReranker`: same `Reranker` protocol, splits each doc, scores chunks in one call, returns max per doc |
+| `reranking.py` (new) | `GuardedReranker` moved out of `scoring.py`, plus `ChunkedReranker`: same `Reranker` protocol, splits each doc, scores chunks in one call, returns max per doc |
 | `scoring.py` (edited) | `vector_scores` embeds chunks and takes the per-asset max; cache layers become chunk-aware; file shrinks by the guard move |
 | `config.py` (edited) | six validated knobs (§8) |
 
@@ -102,9 +102,13 @@ dilution being fixed.
 
 Two cache layers, both already content-keyed, stay content-keyed:
 
-- **L1 (in-memory, per scorer):** `asset id -> (body fingerprint, [chunk
-  vectors])`. A body edit invalidates the asset's entry, as today; ids
-  absent from the call are still pruned so the cache tracks the live corpus.
+- **L1 (in-memory, per scorer):** `chunk fingerprint -> vector`, plus an
+  index `asset id -> (body fingerprint, chunk fingerprints)`. Keying L1 by
+  chunk rather than by asset (as first drafted) means editing one paragraph
+  re-embeds one chunk whether or not the persistent cache is enabled, and
+  two assets sharing a paragraph share its vector. Both maps are rebuilt
+  against the live corpus on every call, so removed assets and orphaned
+  chunks drop out.
 - **L2 (persistent, `~/.engram/cache/embeddings.db`):** keyed by
   `(embed_model, sha256(chunk_text))`. Chunks are just texts to the cache,
   so no schema change — and because chunk boundaries are deterministic,
@@ -119,8 +123,9 @@ cost is 620 ms per pair on an 8-core laptop, so the multiplier must be
 bounded, not merely observed:
 
 - `rerank_max_chunks_per_doc` (default 8) caps each doc; a doc with more
-  chunks contributes its first 8. At 1536 bytes per chunk that is 12 KB of
-  body, above which the tail rarely decides a ranking.
+  chunks contributes its first 8. At the measured 512-byte default that is
+  4 KB of body — the average LOCOMO session splits into 7.2 chunks, so the
+  cap binds only on the long tail.
 - `rerank_max_chunks_total` (default 200) caps the whole query. When the
   block would exceed it, docs keep at least one chunk each and the per-doc
   allowance is reduced uniformly until the total fits, so a large top-k
