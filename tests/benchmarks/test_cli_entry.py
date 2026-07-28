@@ -31,8 +31,9 @@ def test_backend_none_prints_json_metrics(capsys: pytest.CaptureFixture[str]) ->
     assert payload["backend"] == "none"
     assert payload["n_queries"] == 10
     # The committed BM25 baseline (benchmarks/BENCHMARKS.md) — deterministic.
+    # Raised by T-218: the lexical channel indexes curated name + description.
     assert payload["recall_at_5"] == pytest.approx(0.800, abs=1e-3)
-    assert payload["mrr_at_10"] == pytest.approx(0.670, abs=1e-3)
+    assert payload["mrr_at_10"] == pytest.approx(0.764, abs=1e-3)
 
 
 def test_multiple_goldsets_one_process(capsys: pytest.CaptureFixture[str]) -> None:

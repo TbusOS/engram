@@ -4,7 +4,8 @@ Orchestrates six stages of candidate selection for a given query:
 
 1. **Mandatory bypass** — every ``enforcement=mandatory`` asset is
    unconditionally returned (DESIGN §5.1 Stage 1).
-2. **BM25 recall** — keyword score on asset body (T-42).
+2. **BM25 recall** — keyword score on the asset's index text: its
+   curated `name` + `description` plus the body (T-42, T-218).
 3. **Vector recall + fusion** — when the caller supplies
    ``vector_scores`` (cosine similarities from a configured embedder),
    they are fused with BM25 by reciprocal-rank fusion; with none, the
@@ -87,6 +88,21 @@ class Asset:
     body: str
     updated: date
     size_bytes: int
+    # What the BM25 channel matches against (T-218): curated metadata
+    # (`name` + `description`) plus the body, so a memory can be found by
+    # the summary a human wrote for it. ``None`` means "the body", which is
+    # what every pre-T-218 caller gets.
+    #
+    # Lexical ONLY, and that is a measured decision, not an oversight. BM25
+    # has IDF: metadata that repeats across the corpus costs nothing.
+    # Embeddings have no such defense — on LOCOMO, whose generated
+    # descriptions all carry a date, feeding metadata to the vector channel
+    # dropped temporal MRR@10 from 0.709 to 0.570 by making every asset look
+    # slightly date-relevant (benchmarks/BENCHMARKS.md, 2026-07-29).
+    #
+    # Only the *body* is ever rendered or charged against the token budget:
+    # this field changes what matches, never what the model reads.
+    lexical_text: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -350,7 +366,7 @@ def run_relevance_gate(request: RelevanceRequest) -> RelevanceResult:
     ranking_pool = [a for a in assets if a.enforcement != "mandatory"]
 
     # ------------- Stage 2 — BM25 recall ------------------
-    documents = [(a.id, a.body) for a in ranking_pool]
+    documents = [(a.id, a.lexical_text or a.body) for a in ranking_pool]
     raw = dict(bm25_scores(request.query, documents))
 
     # ------------- Stage 3 — vector recall + RRF fusion (T-41) -----

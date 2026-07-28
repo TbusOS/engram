@@ -254,6 +254,55 @@ the 300-query 20260726 one; the shared BM25 anchor differs by 0.006 MRR
 between the two, which is the scale of cross-sample noise to keep in mind
 when reading the delta column.
 
+## Curated metadata in the lexical channel (2026-07-29, T-218)
+
+A memory's frontmatter `name` and `description` are hand-written summaries
+— the best lexical-match material in a store — and retrieval could not see
+them. A memory described as "throttling abusive clients" was unfindable by
+that phrase unless its body repeated it.
+
+Assets now carry a `lexical_text` (curated metadata + body) that the BM25
+channel matches against. Only the body is ever rendered or charged against
+the token budget: this changes what matches, never what the model reads.
+
+| Config | recall@5 | recall@10 | MRR@10 | nDCG@10 |
+|---|---|---|---|---|
+| BM25 relevance, before | 0.800 | 0.800 | 0.670 | 0.702 |
+| **BM25 relevance, after** | 0.800 | **0.900** | **0.764** | **0.796** |
+| fused relevance, before | 0.900 | 1.000 | 0.781 | 0.833 |
+| **fused relevance, after** | **1.000** | 1.000 | **0.858** | **0.893** |
+| full stack relevance | 1.000 | 1.000 | 0.950 | 0.963 | 
+| calibration (all modes) | 0.600 | 0.600 | 0.600 | 0.600 |
+
+Calibration is unchanged, so the Stage-5 multiplier composition survives.
+Both raised floors are frozen (`test_ratchet.py`, `floor_semantic.json`).
+
+### Why the metadata stops at the lexical channel
+
+Feeding the same text to the dense stages was measured, and it is worse.
+On the LOCOMO sample, whose adapter-generated descriptions all carry a
+date, metadata in the embedder cost **MRR@10 0.727 → 0.671** overall and
+**0.709 → 0.570 on temporal queries** — every asset became slightly
+date-relevant. Restricting metadata to BM25 recovers it: 0.716, within
+noise of the 0.727 baseline on the same sample.
+
+The asymmetry is the point, and it generalizes beyond engram: **BM25 has
+IDF and dense retrieval does not.** Text that repeats across a corpus
+costs a lexical index nothing — every document carries it, so it carries
+no information — while in an embedding it pulls every vector toward a
+common direction and manufactures systematic false positives. Metadata
+that is safe to index is not automatically safe to embed.
+
+On the committed gold-set the fused gain survives the restriction intact
+(0.858 either way) because it arrives through BM25's contribution to the
+RRF fusion, not through the vector channel.
+
+One measured trade-off is left on the table: feeding metadata to the
+*cross-encoder* as well took the full stack to a perfect
+1.000/1.000/1.000/1.000 on the committed relevance set. That configuration
+ships only when its LOCOMO rerank arm has been measured too (T-219) — a
+flagship number is not a reason to ship an unmeasured default.
+
 ## Reading the baselines
 
 **Relevance** — BM25 misses the two zero-overlap paraphrase queries entirely

@@ -31,11 +31,13 @@ _GOLD_CALIBRATION = _ROOT / "benchmarks" / "retrieval" / "goldset_calibration.js
 
 # Frozen BM25 (backend = none) floors over the 18-doc store. Only-improve.
 # Relevance: re-baselined 2026-06-29 (12->18 docs added 6 calibration distractors;
-# MRR 0.675->0.670, nDCG 0.706->0.702). See benchmarks/HISTORY.md.
+# MRR 0.675->0.670, nDCG 0.706->0.702), then raised 2026-07-29 when the lexical
+# channel started indexing curated `name` + `description` (T-218): recall@10
+# 0.800->0.900, MRR 0.670->0.764, nDCG 0.702->0.796. See benchmarks/HISTORY.md.
 _FLOOR_REL_RECALL_AT_5 = 0.80
-_FLOOR_REL_RECALL_AT_10 = 0.80
-_FLOOR_REL_MRR_AT_10 = 0.67
-_FLOOR_REL_NDCG_AT_10 = 0.70
+_FLOOR_REL_RECALL_AT_10 = 0.89
+_FLOOR_REL_MRR_AT_10 = 0.76
+_FLOOR_REL_NDCG_AT_10 = 0.79
 
 # Calibration: BM25 leaves headroom here (scope/temporal need the semantic layer
 # + multipliers); the semantic job is expected to lift these.

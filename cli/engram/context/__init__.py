@@ -6,6 +6,6 @@ became its second non-CLI caller: reaching into a click module for
 to turn the graph DB into gate ``Asset``s.
 """
 
-from engram.context.loading import load_assets, semantic_signals
+from engram.context.loading import lexical_text, load_assets, semantic_signals
 
-__all__ = ["load_assets", "semantic_signals"]
+__all__ = ["lexical_text", "load_assets", "semantic_signals"]

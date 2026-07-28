@@ -19,6 +19,7 @@ from datetime import date
 from pathlib import Path
 
 from engram.benchmark.metrics import mrr_at_k, ndcg_at_k, recall_at_k
+from engram.context.loading import lexical_text
 from engram.core.frontmatter import FrontmatterError, parse_file
 from engram.relevance.gate import Asset, RelevanceRequest, run_relevance_gate
 from engram.relevance.semantic.base import Reranker
@@ -87,6 +88,9 @@ def load_assets(store_dir: Path) -> list[Asset]:
         assets.append(
             Asset(
                 id=f"local/{path.stem}",
+                # Same hydration the CLI uses (T-218): the benchmark must
+                # measure the assets production actually retrieves over.
+                lexical_text=lexical_text(fm, body),
                 scope=fm.scope.value,
                 enforcement=fm.enforcement.value,
                 subscribed_at=fm.subscribed_at.value if fm.subscribed_at else None,

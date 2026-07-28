@@ -21,7 +21,7 @@ from engram.relevance.gate import Asset
 from engram.relevance.semantic.base import Reranker
 from engram.relevance.semantic.config import SemanticConfig
 
-__all__ = ["load_assets", "semantic_signals"]
+__all__ = ["lexical_text", "load_assets", "semantic_signals"]
 
 
 def load_assets(project_root: Path) -> list[Asset]:
@@ -48,6 +48,7 @@ def load_assets(project_root: Path) -> list[Asset]:
         size = path.stat().st_size
         assets.append(
             Asset(
+                lexical_text=lexical_text(fm, body),
                 id=r["id"],
                 scope=fm.scope.value,
                 enforcement=fm.enforcement.value,
@@ -60,6 +61,21 @@ def load_assets(project_root: Path) -> list[Asset]:
             )
         )
     return assets
+
+
+def lexical_text(fm: object, body: str) -> str | None:
+    """Curated metadata + body — what retrieval matches against (T-218).
+
+    ``name`` and ``description`` are hand-written summaries of the memory,
+    which makes them the best lexical-match material in the store. Returns
+    ``None`` when an asset has neither, so such assets keep the exact
+    pre-T-218 scoring.
+    """
+    parts = [
+        str(getattr(fm, field, "") or "").strip() for field in ("name", "description")
+    ]
+    header = "\n".join(p for p in parts if p)
+    return f"{header}\n\n{body}" if header else None
 
 
 def semantic_signals(
