@@ -1,5 +1,11 @@
 """``engram observer install`` — wire observer hooks into a host client.
 
+Since T-216 the front door for wiring engram into a client is
+``engram hooks install``, which covers both directions (observation plus
+context injection). This command stays exactly as shipped rather than
+becoming an alias, because it still supports paste-mode targets — codex,
+cursor, gemini-cli, opencode — that the injection installer does not.
+
 Modelled on T-163's :mod:`engram.mcp.install`. Two action modes:
 
 - **paste** — print a snippet for the user to copy into their host's
@@ -284,12 +290,20 @@ class HooksMergeError(RuntimeError):
 
 
 def _merge_claude_code_settings(
-    existing: dict[str, Any], hook_path: Path
+    existing: dict[str, Any],
+    hook_path: Path,
+    event: str = "PostToolUse",
+    matcher: str | None = "*",
 ) -> dict[str, Any]:
-    """Idempotent merge of an engram PostToolUse hook into Claude settings.
+    """Idempotent merge of an engram hook into Claude settings.
+
+    Defaults reproduce the T-205 PostToolUse behavior exactly; the
+    injection hooks (T-216) pass their own event and ``matcher=None``,
+    since SessionStart / UserPromptSubmit are not tool events and take no
+    matcher.
 
     Security reviewer F6 — refuse to merge into a non-dict ``hooks``
-    block or a non-list ``hooks.PostToolUse``. Silently overwriting
+    block or a non-list ``hooks.<event>``. Silently overwriting
     user customisation was a real config-loss risk.
     """
     hooks_obj = existing.get("hooks")
@@ -302,13 +316,13 @@ def _merge_claude_code_settings(
             "refusing to overwrite. Move it manually or use --dry-run + paste."
         )
 
-    post_list = hooks_obj.get("PostToolUse")
+    post_list = hooks_obj.get(event)
     if post_list is None:
         post_list = []
-        hooks_obj["PostToolUse"] = post_list
+        hooks_obj[event] = post_list
     elif not isinstance(post_list, list):
         raise HooksMergeError(
-            f"settings.json 'hooks.PostToolUse' is {type(post_list).__name__}, "
+            f"settings.json 'hooks.{event}' is {type(post_list).__name__}, "
             "expected list; refusing to overwrite."
         )
 
@@ -329,14 +343,14 @@ def _merge_claude_code_settings(
                     sub["command"] = target_command
                 return existing
 
-    post_list.append(
-        {
-            "matcher": "*",
-            "hooks": [
-                {"type": "command", "command": target_command}
-            ],
-        }
-    )
+    new_entry: dict[str, Any] = {
+        "hooks": [{"type": "command", "command": target_command}]
+    }
+    if matcher is not None:
+        # Tool events match on tool name; SessionStart / UserPromptSubmit
+        # take no matcher at all.
+        new_entry = {"matcher": matcher, **new_entry}
+    post_list.append(new_entry)
     return existing
 
 

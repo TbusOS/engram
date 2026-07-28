@@ -20,26 +20,19 @@ ollama run ...`` on day one.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 import click
 
-from engram.commands.memory import graph_db_path
 from engram.config_types import GlobalConfig
-from engram.core.frontmatter import FrontmatterError, parse_file
-from engram.core.graph_db import open_graph_db
-from engram.core.paths import memory_dir
+from engram.context.loading import load_assets, semantic_signals
 from engram.relevance.gate import (
-    Asset,
     RelevanceRequest,
     RelevanceResult,
     run_relevance_gate,
 )
-from engram.relevance.semantic.base import Reranker
-from engram.relevance.semantic.config import SemanticConfig
 
 __all__ = ["context_cmd"]
 
@@ -48,60 +41,11 @@ _DEFAULT_BUDGET = 4000
 _VALID_FORMATS = ("prompt", "json", "markdown")
 
 
-def _load_assets(project_root: Path) -> list[Asset]:
-    mem = memory_dir(project_root)
-    with open_graph_db(graph_db_path(project_root)) as conn:
-        rows = conn.execute(
-            "SELECT id, path FROM assets WHERE kind = 'memory'"
-        ).fetchall()
-
-    assets: list[Asset] = []
-    for r in rows:
-        path = mem / r["path"]
-        if not path.exists():
-            continue
-        try:
-            fm, body = parse_file(path)
-        except FrontmatterError:
-            continue
-        size = path.stat().st_size
-        assets.append(
-            Asset(
-                id=r["id"],
-                scope=fm.scope.value,
-                enforcement=fm.enforcement.value,
-                # Asset.subscribed_at is a str key into SCOPE_WEIGHTS; pass the
-                # enum value, not the Scope enum (else pool assets mis-weight).
-                subscribed_at=fm.subscribed_at.value if fm.subscribed_at else None,
-                body=body,
-                updated=fm.updated or date.today(),
-                size_bytes=size,
-            )
-        )
-    return assets
-
-
-def _semantic_signals(
-    task: str, assets: Sequence[Asset]
-) -> tuple[Mapping[str, float], Reranker | None, SemanticConfig]:
-    """Stage-3 + Stage-5.5 semantic signals: ``(vector_scores, reranker, config)``.
-
-    The config rides along so the gate knobs ([relevance.semantic] rrf_k /
-    rrf weights / rerank_top_k) reach RelevanceRequest from one source.
-    The CLI is one-shot, so a fresh scorer per invocation IS build-once;
-    long-running callers (MCP / web) hold the process scorer instead.
-    ``backend = none`` (the default) returns ``({}, None, config)`` without
-    touching any ML dependency.
-    """
-    # Local import — the default BM25 path must not pay semantic imports.
-    from engram.relevance.semantic.scoring import SemanticScorer, load_semantic_config
-
-    scorer = SemanticScorer(load_semantic_config())
-    return (
-        scorer.vector_scores(task, assets),
-        scorer.reranker(),
-        scorer.config,
-    )
+# Both helpers now live in engram.context.loading so the injection hooks
+# (T-216) share one definition with the CLI. Re-exported under the old
+# private names so this module's call sites and tests stay put.
+_load_assets = load_assets
+_semantic_signals = semantic_signals
 
 
 def _render_prompt(result: RelevanceResult, task: str) -> str:

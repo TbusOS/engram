@@ -132,6 +132,7 @@ def _register_subcommands() -> None:
     from engram.commands.web import web_group
     from engram.commands.wisdom import wisdom_cmd
     from engram.commands.workflow import workflow_group
+    from engram.hooks.commands import hooks_cmd
     from engram.migrate import migrate_cmd
     from engram.observer.cli import observe_cmd
     from engram.observer.install_cli import observer_group
@@ -158,6 +159,7 @@ def _register_subcommands() -> None:
     cli.add_command(wisdom_cmd)
     cli.add_command(observe_cmd)
     cli.add_command(observer_group)
+    cli.add_command(hooks_cmd)
     cli.add_command(distill_group)
     cli.add_command(propose_group)
     cli.add_command(workflow_group)
