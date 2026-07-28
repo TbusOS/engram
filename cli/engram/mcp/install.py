@@ -89,15 +89,31 @@ def _cursor_config_path() -> Path:
     return Path.home() / ".cursor" / "mcp.json"
 
 
+def _gemini_cli_settings_path() -> Path:
+    """gemini-cli user settings — same location on every platform.
+
+    Documented at google-gemini/gemini-cli docs/tools/mcp-server.md: user
+    level ``~/.gemini/settings.json``, project level ``.gemini/settings.json``.
+    We write the user-level file so the server is available in every repo,
+    matching what the other write-mode targets do.
+    """
+    return Path.home() / ".gemini" / "settings.json"
+
+
 def _zed_settings_path() -> Path:
     if platform.system() == "Darwin":
         return Path.home() / ".config" / "zed" / "settings.json"
     return Path.home() / ".config" / "zed" / "settings.json"
 
 
-def _merge_into_json_config(path: Path) -> str:
-    """Read existing JSON (if any), deep-merge engram into mcpServers, return
-    serialized result."""
+def _merge_into_json_config(path: Path, *, servers_key: str = "mcpServers") -> str:
+    """Read existing JSON (if any), merge the engram entry under
+    ``servers_key``, return the serialized result.
+
+    Additive by construction: unrelated keys and other servers survive
+    untouched, because these files hold the client's whole configuration
+    (theme, auth, keybindings), not just its MCP block.
+    """
     existing: dict[str, object]
     if path.exists():
         try:
@@ -112,9 +128,9 @@ def _merge_into_json_config(path: Path) -> str:
     else:
         existing = {}
 
-    servers = existing.setdefault("mcpServers", {})
+    servers = existing.setdefault(servers_key, {})
     if not isinstance(servers, dict):
-        raise RuntimeError(f"{path}'s mcpServers is not an object")
+        raise RuntimeError(f"{path}'s {servers_key} is not an object")
     servers["engram"] = _server_entry()
     return json.dumps(existing, indent=2) + "\n"
 
@@ -131,6 +147,10 @@ class InstallTarget:
     snippet: str
     action: str  # "write" or "paste"
     config_path_resolver: Callable[[], Path] | None = None
+    # JSON key this client keeps its servers under. Registry-driven so a new
+    # write target is one entry here, not an entry plus a branch in
+    # install_target — the shape that silently RuntimeErrors when forgotten.
+    servers_key: str = "mcpServers"
 
 
 INSTALL_TARGETS: dict[str, InstallTarget] = {
@@ -162,6 +182,14 @@ INSTALL_TARGETS: dict[str, InstallTarget] = {
         ),
         action="write",
         config_path_resolver=_zed_settings_path,
+        servers_key="context_servers",
+    ),
+    "gemini-cli": InstallTarget(
+        name="gemini-cli",
+        describe="Google gemini-cli (~/.gemini/settings.json `mcpServers`)",
+        snippet=_json_snippet(),
+        action="write",
+        config_path_resolver=_gemini_cli_settings_path,
     ),
     "codex": InstallTarget(
         name="codex",
@@ -214,16 +242,11 @@ def plan_install(target: str) -> InstallPlan:
         raise KeyError(f"unknown MCP install target: {target!r}")
     spec = INSTALL_TARGETS[target]
     config_path = spec.config_path_resolver() if spec.config_path_resolver else None
-    snippet = spec.snippet
-    if spec.action == "write" and config_path is not None and target == "zed":
-        # Zed merges into a settings.json that already has unrelated keys;
-        # we still write the full snippet but point the operator at the
-        # path so they can review.
-        snippet = json.dumps(
-            {"context_servers": {"engram": _server_entry()}}, indent=2
-        )
     return InstallPlan(
-        target=target, action=spec.action, snippet=snippet, config_path=config_path
+        target=target,
+        action=spec.action,
+        snippet=spec.snippet,
+        config_path=config_path,
     )
 
 
@@ -237,38 +260,11 @@ def install_target(target: str) -> InstallPlan:
 
     config_path = plan.config_path
     config_path.parent.mkdir(parents=True, exist_ok=True)
-
-    if target in {"claude-desktop", "cursor", "zed"}:
-        # All three use a JSON-with-mcpServers shape (zed uses the same key
-        # nested under context_servers for its variant; we still merge
-        # additively into existing JSON).
-        if target == "zed":
-            content = _merge_into_zed_settings(config_path)
-        else:
-            content = _merge_into_json_config(config_path)
-        write_atomic(config_path, content)
-    else:  # pragma: no cover — registry only assigns "write" to known targets
-        raise RuntimeError(f"unhandled write target: {target}")
+    content = _merge_into_json_config(
+        config_path, servers_key=INSTALL_TARGETS[target].servers_key
+    )
+    write_atomic(config_path, content)
 
     return plan
 
 
-def _merge_into_zed_settings(path: Path) -> str:
-    existing: dict[str, object]
-    if path.exists():
-        try:
-            existing = json.loads(path.read_text(encoding="utf-8") or "{}")
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(
-                f"{path} is not valid JSON; refusing to merge. Fix and re-run."
-            ) from exc
-        if not isinstance(existing, dict):
-            raise RuntimeError(f"{path} root is not a JSON object")
-    else:
-        existing = {}
-
-    servers = existing.setdefault("context_servers", {})
-    if not isinstance(servers, dict):
-        raise RuntimeError(f"{path}'s context_servers is not an object")
-    servers["engram"] = _server_entry()
-    return json.dumps(existing, indent=2) + "\n"

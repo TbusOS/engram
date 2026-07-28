@@ -255,7 +255,7 @@ do not run a planned command and assume it works — check the table.
 | `engram consistency apply` | Apply a consistency proposal (default dry-run; `--consent` required to touch disk). | T-49 |
 | `engram inbox send / list / acknowledge / resolve / reject` | Cross-repo Inter-Repo Messenger (SPEC §10). | T-50 |
 | `engram mcp serve` | Stateless MCP server over stdio JSON-RPC (works with Claude Code / Claude Desktop / Cursor / Zed / Codex / Opencode / VS Code). | T-51, T-52 |
-| `engram mcp install --target=<client>` | One-line MCP config install for 9 clients (claude-desktop / claude-code / cursor / zed / codex / opencode / vscode-{continue,cline,copilot}). `write` mode merges JSON; `paste` mode prints snippet. | **T-163** |
+| `engram mcp install --target=<client>` | One-line MCP config install for 10 clients (claude-desktop / claude-code / cursor / zed / gemini-cli / codex / opencode / vscode-{continue,cline,copilot}). `write` mode merges JSON; `paste` mode prints snippet. | **T-163** |
 | `engram adapter list / install / refresh` | Generate or refresh `CLAUDE.md` / `AGENTS.md` / `GEMINI.md` / `.cursor/rules/engram.mdc` / `ENGRAM_PROMPT.md` with marker-bounded blocks. | T-53 ~ T-55 |
 | `engram doctor` | One-shot store health check: layout / graph.db drift / index reachability / pool sync / mandatory budget. Every issue ends with `→ run: <fix command>`. | **T-162** |
 | `engram wisdom report` | 6 wisdom curves (C1 retrieval hit rate / C2 task recurrence / C3 write friction / C4 mandatory false-positive / C5 redundancy / C6 confidence calibration) rendered as Unicode-block sparklines from `~/.engram/journal/usage.jsonl`. | **T-188** |

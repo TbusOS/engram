@@ -240,3 +240,61 @@ class TestInstallCli:
     def test_missing_target_flag_errors(self, fake_home: Path) -> None:
         result = _run()
         assert result.exit_code != 0
+
+
+class TestGeminiCli:
+    """gemini-cli (google-gemini/gemini-cli) — write mode.
+
+    Its user-level settings live at ``~/.gemini/settings.json`` and the MCP
+    key is ``mcpServers`` with the same per-server shape every other client
+    uses, so this target meets the module's bar for writing rather than
+    pasting.
+    """
+
+    def test_target_is_registered_in_write_mode(self) -> None:
+        assert "gemini-cli" in INSTALL_TARGETS
+        assert INSTALL_TARGETS["gemini-cli"].action == "write"
+
+    def test_writes_user_settings_json(self, fake_home: Path) -> None:
+        plan = install_target("gemini-cli")
+        path = fake_home / ".gemini" / "settings.json"
+
+        assert plan.config_path == path
+        entry = json.loads(path.read_text(encoding="utf-8"))["mcpServers"]["engram"]
+        assert entry["command"] == "engram"
+        assert entry["args"] == ["mcp", "serve"]
+
+    def test_preserves_unrelated_settings_and_other_servers(
+        self, fake_home: Path
+    ) -> None:
+        """gemini-cli's settings.json holds the whole CLI configuration, not
+        just MCP — clobbering the operator's theme or auth would be a far
+        worse bug than a missing target."""
+        path = fake_home / ".gemini" / "settings.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "theme": "GitHub",
+                    "selectedAuthType": "oauth-personal",
+                    "mcpServers": {"other": {"command": "other-server"}},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        install_target("gemini-cli")
+
+        data = json.loads(path.read_text(encoding="utf-8"))
+        assert data["theme"] == "GitHub"
+        assert data["selectedAuthType"] == "oauth-personal"
+        assert data["mcpServers"]["other"] == {"command": "other-server"}
+        assert data["mcpServers"]["engram"]["args"] == ["mcp", "serve"]
+
+    def test_idempotent(self, fake_home: Path) -> None:
+        install_target("gemini-cli")
+        first = (fake_home / ".gemini" / "settings.json").read_text(encoding="utf-8")
+        install_target("gemini-cli")
+        assert (
+            fake_home / ".gemini" / "settings.json"
+        ).read_text(encoding="utf-8") == first
