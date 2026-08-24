@@ -15,6 +15,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
+from urllib.parse import quote
 from typing import Any
 
 from engram.web.render import card, esc, table
@@ -252,7 +253,7 @@ def render_kb(root: Path) -> str:
             )
             rows.append(
                 [
-                    esc(child.name),
+                    f'<a href="/kb/{quote(child.name)}">{esc(child.name)}</a>',
                     f'<span class="pill">{esc(fm.lifecycle_state)}</span>',
                     esc(len(fm.chapters)),
                     stale_pill,
@@ -265,6 +266,102 @@ def render_kb(root: Path) -> str:
         empty="(no KB articles — create one with `engram kb new-article`)",
     )
     return f"<h1>Knowledge Base</h1><p class='sub'>{len(rows)} article(s)</p>{body}"
+
+
+def render_kb_detail(root: Path, topic: str) -> str | None:
+    """One KB article: chapter body, table of contents, and metadata.
+
+    Returns ``None`` when the topic does not resolve to a readable article so
+    the caller can answer 404 — an unreadable article and a missing one are the
+    same thing to a reader, and distinguishing them would leak directory shape.
+    """
+    from engram.kb import check_staleness, kb_root, parse_readme
+    from engram.kb.format import KbFormatError
+
+    from engram.web.markdown import extract_headings, render_markdown, strip_frontmatter
+
+    if not _safe_topic(topic):
+        return None
+    art = kb_root(root) / topic
+    readme = art / "README.md"
+    if art.is_symlink() or not readme.is_file():
+        return None
+    try:
+        fm, readme_body = parse_readme(readme)
+    except KbFormatError:
+        return None
+
+    chapters: list[tuple[str, str, str]] = []  # (file, title, html)
+    toc: list[str] = []
+    words = 0
+    for name in fm.chapters:
+        # `chapters:` is author-controlled; keep it inside the article dir.
+        if "/" in name or "\\" in name or name.startswith("."):
+            continue
+        f = art / name
+        if not f.is_file():
+            toc.append(f'<li class="miss">{esc(name)} — missing</li>')
+            continue
+        raw = f.read_text(encoding="utf-8", errors="replace")
+        meta, body = strip_frontmatter(raw)
+        words += len(body.split())
+        title = meta.get("title") or name
+        anchor_id = f"ch-{len(chapters)}"
+        chapters.append((name, title, render_markdown(body)))
+        subs = "".join(
+            f'<li class="lvl{lv}"><a href="#{esc(a)}">{esc(t)}</a></li>'
+            for lv, t, a in extract_headings(body)
+            # h1 duplicates the chapter title rendered just above it
+            if 2 <= lv <= 3
+        )
+        toc.append(
+            f'<li><a href="#{anchor_id}"><b>{esc(title)}</b></a>'
+            f'<ul class="sub">{subs}</ul></li>'
+        )
+
+    stale = check_staleness(art).is_stale if (art / "_compile_state.toml").is_file() else None
+    if stale is True:
+        badge = '<span class="pill warn">digest stale</span>'
+    elif stale is False:
+        badge = '<span class="pill ok">digest fresh</span>'
+    else:
+        badge = '<span class="pill">not compiled</span>'
+
+    meta_rows = [
+        ("Lifecycle", esc(fm.lifecycle_state)),
+        ("Scope", esc(getattr(fm, "scope", "") or "—")),
+        ("Author", esc(getattr(fm, "primary_author", "") or "—")),
+        ("Chapters", str(len(fm.chapters))),
+        ("Words", f"{words:,}"),
+    ]
+    meta_html = "".join(
+        f'<div class="kv"><span class="k">{k}</span><span class="v">{v}</span></div>'
+        for k, v in meta_rows
+    )
+
+    bodies = "".join(
+        f'<section class="chapter" id="ch-{n}">'
+        f'<h2 class="chapter-title">{esc(title)}</h2>{html}</section>'
+        for n, (_f, title, html) in enumerate(chapters)
+    )
+    abstract = render_markdown(readme_body) if readme_body.strip() else ""
+
+    return (
+        f'<p class="crumb"><a href="/kb">Knowledge Base</a> › {esc(topic)}</p>'
+        f"<h1>{esc(fm.name)}</h1>"
+        f'<p class="sub">{esc(fm.description)}</p>'
+        f'<p class="sub">{badge} · {len(chapters)} chapter(s) · {words:,} words</p>'
+        f'<div class="kb-grid">'
+        f'<nav class="kb-toc"><div class="toc-head">Contents</div><ul>{"".join(toc)}</ul></nav>'
+        f'<article class="kb-body">{abstract}{bodies}</article>'
+        f'<aside class="kb-meta"><div class="toc-head">Metadata</div>{meta_html}</aside>'
+        f"</div>"
+    )
+
+
+def _safe_topic(topic: str) -> bool:
+    """Reject anything that is not a plain directory name."""
+    return bool(topic) and "/" not in topic and "\\" not in topic and not topic.startswith(".")
 
 
 # ----------------------------------------------------------------------

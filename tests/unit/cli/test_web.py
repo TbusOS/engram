@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import re
 import threading
 import urllib.error
 import urllib.request
@@ -12,6 +13,7 @@ import pytest
 from click.testing import CliRunner
 
 from engram.cli import cli
+from engram.web.markdown import extract_headings, render_markdown
 from engram.web.render import esc, layout
 from engram.web.server import route, serve
 
@@ -280,3 +282,155 @@ def test_context_preview_survives_semantic_failure_and_degrades_once(
     second = route("/context", {"task": "confirm before pushing", "budget": "4000"}, project)
     assert second.status == 200
     assert attempts == [1]
+
+
+# ----------------------------------------------------------------------
+# CSP nonce — the inline <style> must survive the policy
+# ----------------------------------------------------------------------
+
+
+def test_style_nonce_matches_csp_header(project: Path) -> None:
+    """The nonce on the style block and the one in the policy must be the same
+    string, or the browser drops every rule and the page renders unstyled."""
+    resp = route("/", {}, project)
+    style = re.search(r'<style nonce="([A-Za-z0-9_-]+)">', resp.body)
+    policy = re.search(r"style-src 'nonce-([A-Za-z0-9_-]+)'", resp.csp)
+    assert style is not None, "style block carries no nonce"
+    assert policy is not None, "CSP names no style nonce"
+    assert style.group(1) == policy.group(1)
+
+
+def test_style_nonce_is_per_response(project: Path) -> None:
+    a = re.search(r'<style nonce="([A-Za-z0-9_-]+)">', route("/", {}, project).body)
+    b = re.search(r'<style nonce="([A-Za-z0-9_-]+)">', route("/kb", {}, project).body)
+    assert a and b and a.group(1) != b.group(1)
+
+
+def test_csp_does_not_allow_unsafe_inline(project: Path) -> None:
+    """A nonce is the point — falling back to 'unsafe-inline' would admit any
+    injected style, which is what the nonce exists to prevent."""
+    assert "unsafe-inline" not in route("/", {}, project).csp
+
+
+def test_layout_rejects_malformed_nonce() -> None:
+    with pytest.raises(ValueError):
+        layout("t", "<p>x</p>", style_nonce='" onload="alert(1)')
+
+
+# ----------------------------------------------------------------------
+# KB article detail
+# ----------------------------------------------------------------------
+
+
+def _make_kb(project: Path, topic: str = "demo") -> Path:
+    art = project / ".memory" / "kb" / topic
+    art.mkdir(parents=True)
+    (art / "README.md").write_text(
+        "---\nname: Demo Article\ndescription: a demo\ntype: kb\nscope: project\n"
+        "chapters:\n  - 01-intro.md\nlifecycle_state: draft\n---\n\n## Abstract\n\nHello.\n",
+        encoding="utf-8",
+    )
+    (art / "01-intro.md").write_text(
+        "---\ntitle: Intro\n---\n\n# Intro\n\nBody text.\n\n"
+        "| a | b |\n|---|---|\n| 1 | 2 |\n\n```c\nint x = 1;\n```\n",
+        encoding="utf-8",
+    )
+    return art
+
+
+def test_kb_detail_renders_chapters(project: Path) -> None:
+    _make_kb(project)
+    resp = route("/kb/demo", {}, project)
+    assert resp.status == 200
+    assert "Demo Article" in resp.body
+    assert "<table>" in resp.body and "<pre><code" in resp.body
+    assert 'class="kb-toc"' in resp.body
+
+
+def test_kb_list_links_to_detail(project: Path) -> None:
+    _make_kb(project)
+    assert 'href="/kb/demo"' in route("/kb", {}, project).body
+
+
+def test_kb_detail_unknown_topic_is_404(project: Path) -> None:
+    assert route("/kb/nope", {}, project).status == 404
+
+
+@pytest.mark.parametrize("topic", ["../etc", "a/b", ".hidden", ""])
+def test_kb_detail_rejects_path_traversal(project: Path, topic: str) -> None:
+    """`topic` comes straight off the URL; it must never escape the kb root."""
+    assert route(f"/kb/{topic}", {}, project).status == 404
+
+
+def test_kb_detail_escapes_chapter_content(project: Path) -> None:
+    art = _make_kb(project)
+    (art / "01-intro.md").write_text("# T\n\n<script>alert(1)</script>\n", encoding="utf-8")
+    body = route("/kb/demo", {}, project).body
+    assert "<script>alert(1)</script>" not in body
+    assert "&lt;script&gt;" in body
+
+
+def test_kb_detail_skips_chapter_outside_article_dir(project: Path) -> None:
+    """A `chapters:` entry is author-controlled and must not reach outside."""
+    art = _make_kb(project)
+    (art / "README.md").write_text(
+        "---\nname: Demo\ndescription: d\ntype: kb\nscope: project\n"
+        "chapters:\n  - ../../../etc/passwd\nlifecycle_state: draft\n---\n",
+        encoding="utf-8",
+    )
+    resp = route("/kb/demo", {}, project)
+    assert resp.status == 200
+    assert "root:" not in resp.body
+
+
+# ----------------------------------------------------------------------
+# Markdown renderer
+# ----------------------------------------------------------------------
+
+
+def test_markdown_blocks() -> None:
+    html = render_markdown(
+        "# H1\n\npara\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n"
+        "```py\nx=1\n```\n\n> quote\n\n---\n"
+    )
+    for frag in ("<h1", "<p>para</p>", "<ul>", "<table>", "<pre><code", "<blockquote>", "<hr>"):
+        assert frag in html, frag
+
+
+def test_markdown_inline() -> None:
+    html = render_markdown("**b** and `c` and [x](/y) and *i*")
+    assert "<strong>b</strong>" in html
+    assert "<code>c</code>" in html
+    assert '<a href="/y">x</a>' in html
+    assert "<em>i</em>" in html
+
+
+def test_markdown_escapes_html() -> None:
+    assert "<script>" not in render_markdown("<script>alert(1)</script>")
+
+
+def test_markdown_rejects_javascript_href() -> None:
+    """A link target is author text; only same-document and http(s) targets render
+    as links, everything else degrades to its label."""
+    html = render_markdown("[click](javascript:alert(1))")
+    assert "href=\"javascript" not in html
+    assert "click" in html
+
+
+def test_markdown_code_span_is_not_reparsed() -> None:
+    html = render_markdown("`**not bold**`")
+    assert "<strong>" not in html
+
+
+def test_markdown_unterminated_fence_does_not_hang() -> None:
+    assert "<pre><code" in render_markdown("```\nunclosed\n")
+
+
+def test_extract_headings_skips_fenced_code() -> None:
+    heads = extract_headings("# real\n\n```\n# not a heading\n```\n")
+    assert [t for _lv, t, _a in heads] == ["real"]
+
+
+def test_heading_anchors_are_unique() -> None:
+    anchors = [a for _lv, _t, a in extract_headings("## dup\n\n## dup\n")]
+    assert len(set(anchors)) == 2

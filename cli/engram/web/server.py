@@ -27,6 +27,7 @@ __all__ = ["DEFAULT_HOST", "DEFAULT_PORT", "Response", "route", "serve"]
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8787
 _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+_CSP_BASE = "default-src 'self'"
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,10 +35,24 @@ class Response:
     status: int
     body: str
     content_type: str = "text/html; charset=utf-8"
+    csp: str = _CSP_BASE
 
 
 def _page(title: str, body: str, active: str, status: int = 200) -> Response:
-    return Response(status=status, body=layout(title, body, active=active))
+    """Render a page and pair it with a CSP that admits exactly its own style block.
+
+    All styling is a single inline ``<style>``. A bare ``default-src 'self'``
+    drops it — the browser then renders the app with no CSS at all, which reads
+    as a broken deploy rather than as a blocked resource. Rather than opening the
+    policy with ``'unsafe-inline'`` (which would admit *any* injected style), each
+    response carries a fresh nonce matching only this one block.
+    """
+    nonce = secrets.token_urlsafe(16)
+    return Response(
+        status=status,
+        body=layout(title, body, active=active, style_nonce=nonce),
+        csp=f"{_CSP_BASE}; style-src 'nonce-{nonce}'",
+    )
 
 
 def route(path: str, query: dict[str, str], root: Path) -> Response:
@@ -57,6 +72,12 @@ def route(path: str, query: dict[str, str], root: Path) -> Response:
             return _page("Workflows", pages.render_workflows(root), "/workflows")
         if path == "/kb":
             return _page("Knowledge Base", pages.render_kb(root), "/kb")
+        if path.startswith("/kb/"):
+            topic = urllib.parse.unquote(path[len("/kb/") :]).rstrip("/")
+            body = pages.render_kb_detail(root, topic)
+            if body is None:
+                return _page("Not found", _not_found(f"KB article {topic!r}"), "/kb", 404)
+            return _page("Knowledge Base", body, "/kb")
         if path == "/inbox":
             return _page("Inbox", pages.render_inbox(root), "/inbox")
         if path == "/context":
@@ -132,8 +153,9 @@ def serve(
             self.send_response(resp.status)
             self.send_header("Content-Type", resp.content_type)
             self.send_header("Content-Length", str(len(payload)))
-            # Defense-in-depth on top of uniform output escaping.
-            self.send_header("Content-Security-Policy", "default-src 'self'")
+            # Defense-in-depth on top of uniform output escaping. The policy
+            # travels with the response so the per-page style nonce matches.
+            self.send_header("Content-Security-Policy", resp.csp)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(payload)

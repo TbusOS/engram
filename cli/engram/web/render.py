@@ -9,6 +9,8 @@ pages match the brand of ``docs/`` without shipping external assets.
 
 from __future__ import annotations
 
+import re
+
 from html import escape
 
 __all__ = ["card", "esc", "layout", "table"]
@@ -58,6 +60,49 @@ th,td{text-align:left;padding:10px 14px;border-bottom:1px solid #f0ede3;font-siz
 th{background:var(--bg-subtle);color:var(--muted);font-weight:600;
   text-transform:uppercase;font-size:11px;letter-spacing:.5px}
 tr:last-child td{border-bottom:none}
+.crumb{color:var(--muted);margin:0 0 6px;font-size:13px}
+.kb-grid{display:grid;grid-template-columns:220px minmax(0,1fr) 200px;gap:22px;
+ align-items:start;margin-top:20px}
+/* An article needs more line length than the dashboard tables do. */
+main:has(.kb-grid){max-width:1460px}
+.kb-toc,.kb-meta{background:var(--card);border-radius:var(--radius);padding:14px 16px;
+ box-shadow:var(--shadow);position:sticky;top:18px;max-height:calc(100vh - 40px);overflow:auto}
+.toc-head{font-weight:700;font-size:12px;letter-spacing:.06em;text-transform:uppercase;
+ color:var(--muted);margin-bottom:8px}
+.kb-toc ul{list-style:none;margin:0;padding:0;font-size:13px}
+.kb-toc ul.sub{margin:2px 0 8px 10px;border-left:2px solid #eee7d9;padding-left:8px}
+.kb-toc li{margin:3px 0;line-height:1.35}
+.kb-toc li.miss{color:var(--danger)}
+.kb-toc .lvl3{margin-left:9px;font-size:12px;color:var(--muted)}
+.kb-body{min-width:0}
+.kb-body .chapter{margin:0 0 34px}
+.kb-body .chapter-title{font-size:21px;margin:26px 0 10px;padding-bottom:6px;
+ border-bottom:2px solid var(--orange)}
+.kb-body h1{font-size:22px;margin:22px 0 8px}
+.kb-body h2{font-size:18px;margin:20px 0 8px}
+.kb-body h3{font-size:15px;margin:16px 0 6px;color:var(--muted)}
+.kb-body p{margin:9px 0}
+.kb-body table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px;display:block;
+ overflow-x:auto}
+.kb-body th,.kb-body td{border:1px solid #e6e2d6;padding:6px 9px;text-align:left;vertical-align:top}
+.kb-body th{background:var(--bg-subtle);font-weight:600}
+.kb-body pre{background:#f7f5ee;border:1px solid #e6e2d6;border-radius:8px;padding:11px 13px;
+ overflow-x:auto;margin:11px 0}
+.kb-body pre code{font-family:var(--mono);font-size:12.5px;line-height:1.5;background:none;padding:0}
+.kb-body code{font-family:var(--mono);font-size:12.5px;background:var(--bg-subtle);
+ padding:1px 4px;border-radius:4px}
+.kb-body blockquote{margin:11px 0;padding:2px 14px;border-left:3px solid var(--orange);
+ background:#fdf8f4;color:#4a4842}
+.kb-body hr{border:0;border-top:1px solid #e6e2d6;margin:20px 0}
+.kb-body ul,.kb-body ol{margin:9px 0;padding-left:22px}
+.kb-body li{margin:3px 0}
+.kb-meta .kv{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;
+ padding:5px 0;border-bottom:1px solid #f0ede3}
+.kb-meta .kv:last-child{border-bottom:0}
+.kb-meta .k{color:var(--muted)}
+.kb-meta .v{font-weight:600;text-align:right;word-break:break-word}
+@media(max-width:1100px){.kb-grid{grid-template-columns:1fr}
+ .kb-toc,.kb-meta{position:static;max-height:none}}
 .pill{display:inline-block;padding:2px 9px;border-radius:9999px;font-size:12px;
   background:var(--bg-subtle);color:var(--muted)}
 .pill.mandatory{background:#f6dfd6;color:var(--danger)}
@@ -84,8 +129,27 @@ def esc(value: object) -> str:
     return escape(str(value), quote=True)
 
 
-def layout(title: str, body_html: str, *, active: str = "/") -> str:
-    """Wrap page body in the full HTML shell + sidebar nav."""
+def _nonce_attr(nonce: str | None) -> str:
+    """Render ``nonce="..."`` or nothing. Rejects anything not base64url-safe
+    so a caller cannot break out of the attribute."""
+    if not nonce:
+        return ""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", nonce):
+        raise ValueError("style_nonce must be 8-128 chars of [A-Za-z0-9_-]")
+    return f' nonce="{nonce}"'
+
+
+def layout(
+    title: str, body_html: str, *, active: str = "/", style_nonce: str | None = None
+) -> str:
+    """Wrap page body in the full HTML shell + sidebar nav.
+
+    ``style_nonce`` is stamped on the inline ``<style>`` block so the page
+    survives a CSP that does not allow ``'unsafe-inline'``. The caller is
+    responsible for emitting a matching ``style-src 'nonce-...'`` header —
+    a nonce here without the header is inert, and the header without this
+    attribute drops every rule.
+    """
     link_parts = []
     for href, label in _NAV:
         cls = ' class="active"' if href == active else ""
@@ -94,7 +158,8 @@ def layout(title: str, body_html: str, *, active: str = "/") -> str:
     return (
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>{esc(title)} · engram</title><style>{_CSS}</style></head>"
+        f"<title>{esc(title)} · engram</title>"
+        f"<style{_nonce_attr(style_nonce)}>{_CSS}</style></head>"
         '<body><div class="wrap">'
         f'<nav class="side" aria-label="Primary"><div class="brand">engram</div>{links}</nav>'
         f"<main>{body_html}</main>"
